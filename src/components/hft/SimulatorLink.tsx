@@ -37,9 +37,9 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
   const delivered = syncStatus.delivered;
   return (
     <section className="panel">
-      <h2 className="text-2xl font-bold">🔗 Simulator Connection</h2>
+      <h2 className="text-2xl font-bold">🔗 Connection</h2>
       <p className="mt-1 text-muted-foreground">
-        Every change you make here is sent straight to your simulator.
+        Every change you make here is sent straight to your trading app.
       </p>
 
       <div className="mt-3 flex items-center gap-2 text-sm">
@@ -48,9 +48,9 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
         />
         <span>
           {delivered === "sent"
-            ? "Simulator received the latest settings"
+            ? "Received the latest settings"
             : delivered === "failed"
-              ? "Simulator did not accept the last change"
+              ? "Did not accept the last change"
               : "Not connected yet"}
         </span>
       </div>
@@ -59,7 +59,7 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
         className="mb-2 mt-4 block font-medium text-muted-foreground"
         htmlFor="simulator-receiver-url"
       >
-        Simulator production receiver address
+        Production receiver address
       </label>
       <input
         id="simulator-receiver-url"
@@ -80,7 +80,7 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
         type="password"
         autoComplete="new-password"
         placeholder={
-          keySaved ? "•••••••• (saved — type to replace)" : "Paste the key from your simulator"
+          keySaved ? "•••••••• (saved — type to replace)" : "Paste the key from your trading app"
         }
         value={key}
         onChange={(e) => setKey(e.target.value.trim())}
@@ -104,9 +104,9 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
             setKey("");
             syncStatus.delivered = r.test;
             syncStatus.listeners.forEach((l) => l());
-            if (r.test === "sent") toast.success("Connected — simulator received the settings");
+            if (r.test === "sent") toast.success("Connected — settings received");
             else if (r.test === "failed")
-              toast.error("Saved, but the simulator refused. Check the address and key.");
+              toast.error("Saved, but it was refused. Check the address and key.");
             else toast("Connection removed");
           } finally {
             setSaving(false);
@@ -118,13 +118,13 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
 
       <hr className="my-5 border-border" />
       <p className="text-sm text-muted-foreground">
-        Paste this verification and setup message into the simulator project&apos;s chat:
+        Paste this verification and setup message into the trading app project&apos;s chat:
       </p>
       <button
         className="chip mt-2 w-full justify-center"
         onClick={() => copy(SIMULATOR_PROMPT, "Setup message")}
       >
-        📋 Copy simulator setup message
+        📋 Copy setup message
       </button>
     </section>
   );

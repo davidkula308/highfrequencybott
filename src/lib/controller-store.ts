@@ -34,6 +34,8 @@ export type Config = {
   swap: number;
   commission: number;
   botRunning: boolean;
+  growthTarget: number;
+  growthBase: number;
   closeAllNonce: number;
   version: number;
   updatedAt: string;
@@ -46,7 +48,7 @@ export const DEFAULT_CONFIG: Config = {
   cooldownSec: 5, holdSec: 12, startTime: "", continuity: "continuous", simTheme: "auto", ctrlTheme: "auto",
   logoText: "exness", logoBg: "#FFDE02", logoFg: "#000000", logoImage: "", accountName: "Abdul Hakim",
   company: "Exness Technologies Limited", login: "134683126", server: "Exness-MT5Real", email: "", phone: "",
-  balance: 2466.33, charge: 0, historyDeposit: 0, swap: 0, commission: 0, botRunning: false, closeAllNonce: 0, version: 1,
+  balance: 2466.33, charge: 0, historyDeposit: 0, swap: 0, commission: 0, botRunning: false, growthTarget: 0, growthBase: 0, closeAllNonce: 0, version: 1,
   updatedAt: new Date(0).toISOString(),
 };
 

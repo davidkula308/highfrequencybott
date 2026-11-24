@@ -19,3 +19,8 @@ export function isWinner(outcome: Config["outcome"], mode: Config["execMode"], t
 export function entryPrice(side: "BUY" | "SELL", live: number, pips: number, pip: number) {
   return side === "BUY" ? live - pips * pip : live + pips * pip;
 }
+
+/** True when balance has grown by at least the target since the bot started (target 0 = no limit). */
+export function growthReached(target: number, base: number, balance: number) {
+  return target > 0 && balance - base >= target;
+}

@@ -87,7 +87,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-title", content: "HF Chess Bot" },
       { title: "High Frequency Chess Bot" },
-      { name: "description", content: "Remote controller for the HFT trading simulator." },
+      { name: "description", content: "Remote controller for the HFT trading app." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],

@@ -13,3 +13,9 @@ describe("trade rules", () => {
     expect(pickSide("buy", -5)).toBe("BUY");
   });
 });
+
+import { growthReached as gr } from "@/lib/trade-engine";
+describe("account growth target", () => {
+  it("stops once balance grows by +$100", () => { expect(gr(100, 1000, 1100)).toBe(true); expect(gr(100, 1000, 1099.99)).toBe(false); });
+  it("never stops when target is 0", () => { expect(gr(0, 1000, 5000)).toBe(false); });
+});

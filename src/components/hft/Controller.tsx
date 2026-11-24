@@ -8,7 +8,7 @@ import { loadRemoteConfig, changePassword } from "@/lib/sync.functions";
 import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
 import logo from "@/assets/logo.png";
-import { pickSide, isWinner, entryPrice, type Position } from "@/lib/trade-engine";
+import { pickSide, isWinner, entryPrice, type Position , growthReached } from "@/lib/trade-engine";
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/,/g, " ");
 const APP_VERSION = "v2.9.0";
@@ -147,6 +147,7 @@ export function Controller() {
   const simRef = useRef(sim); simRef.current = sim;
   const posRef = useRef(positions); posRef.current = positions;
 
+  const cfgRef = useRef(cfg); cfgRef.current = cfg;
   function closeTrades(ids?: string[], forceProfit = false) {
     const price = simRef.current;
     if (price == null) return;
@@ -159,7 +160,15 @@ export function Controller() {
     }
     setPositions((ps) => ps.filter((p) => !closing.includes(p)));
     setStats((s) => ({ opened: s.opened, closed: s.closed + closing.length, pl: s.pl + total }));
-    if (closing.length) update({ balance: +(cfg.balance + total).toFixed(2) });
+    if (closing.length) {
+      const c = cfgRef.current;
+      const balance = +(c.balance + total).toFixed(2);
+      if (c.botRunning && growthReached(c.growthTarget, c.growthBase, balance)) {
+        runningRef.current = false;
+        update({ balance, botRunning: false });
+        toast.success(`Target reached: +$${fmt(balance - c.growthBase)} — bot stopped`);
+      } else update({ balance });
+    }
   }
 
   const equity = cfg.balance + floating;
@@ -200,7 +209,7 @@ export function Controller() {
           <img src={logo} alt="High Frequency Chess Bot logo" className="h-14 w-14 rounded-xl" />
           <div>
             <h1 className="text-2xl font-black leading-tight">High Frequency Chess Bot</h1>
-            <p className="text-muted-foreground">Real-Time HFT Bot & Simulator Profile Sync</p>
+            <p className="text-muted-foreground">Real-Time HFT Bot & Profile Sync</p>
           </div>
         </div>
         <div className="mt-4 flex flex-wrap gap-3">
@@ -218,7 +227,7 @@ export function Controller() {
         <p className="mt-1 text-muted-foreground">Real market prices + spread-tight entry (~{cfg.entryPips} pips from live price) that steps immediately to live Bid/Ask for fast blue scalps.</p>
         <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-border bg-muted p-4">
           <div><div className="text-sm text-muted-foreground">Live Spot Price</div><div className="font-mono text-lg">{live == null ? "…" : fmt(live, sym.digits)}</div></div>
-          <div><div className="text-sm text-muted-foreground">Simulator Price</div><div className="font-mono text-lg text-primary">{sim == null ? "…" : fmt(sim, sym.digits)}</div></div>
+          <div><div className="text-sm text-muted-foreground">Prices</div><div className="font-mono text-lg text-primary">{sim == null ? "…" : fmt(sim, sym.digits)}</div></div>
           <div><div className="text-sm text-muted-foreground">Price Offset</div><div className="font-mono text-lg">{live == null || sim == null ? "…" : `${Math.round((sim - live) / sym.pip)} pips`}</div></div>
         </div>
 
@@ -258,14 +267,30 @@ export function Controller() {
           <option value="single">Single Wave Only</option>
         </select>
 
+        <Label>🎯 Expected Account Growth ($, 0 = no limit)</Label>
+        <div className="flex flex-wrap gap-2">
+          {[100, 200, 500].map((v) => <button key={v} className={`chip ${cfg.growthTarget === v ? "border-primary bg-primary-soft text-primary" : ""}`} onClick={() => live1("growthTarget", v)}>+${v}</button>)}
+          <button className="chip" onClick={() => live1("growthTarget", 0)}>Off</button>
+        </div>
+        <input type="number" min="0" step="1" className="field mt-2" value={draft.growthTarget} onChange={(e) => set("growthTarget", +e.target.value)} onBlur={() => update({ growthTarget: Math.max(0, draft.growthTarget || 0) })} />
+        <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-border bg-muted p-4 text-sm">
+          <div><div className="text-muted-foreground">Account</div><div className="font-mono">{cfg.login} · {cfg.accountName}</div></div>
+          <div><div className="text-muted-foreground">Balance</div><div className="font-mono">${fmt(cfg.balance)}</div></div>
+          <div><div className="text-muted-foreground">Equity</div><div className="font-mono">${fmt(equity)}</div></div>
+          <div><div className="text-muted-foreground">Current Profit</div><div className={`font-mono ${floating >= 0 ? "text-primary" : "text-destructive"}`}>{floating >= 0 ? "+" : "-"}${fmt(Math.abs(floating))}</div></div>
+          {cfg.growthTarget > 0 && (() => { const g = (cfg.botRunning ? cfg.balance - cfg.growthBase : 0); return (
+            <div className="col-span-2"><div className="text-muted-foreground">Growth progress: {g >= 0 ? "+" : "-"}${fmt(Math.abs(g))} / +${fmt(cfg.growthTarget)}</div>
+              <div className="mt-1 h-2 rounded-full bg-border"><div className="h-2 rounded-full bg-primary" style={{ width: `${Math.min(100, Math.max(0, (g / cfg.growthTarget) * 100))}%` }} /></div></div>); })()}
+        </div>
+
         <div className="mt-4 grid grid-cols-3 gap-2">
-          <button className="btn-primary py-3" disabled={cfg.botRunning} onClick={() => { update({ botRunning: true }); toast.success("HFT Bot started"); }}>▶ Start HFT Bot</button>
+          <button className="btn-primary py-3" disabled={cfg.botRunning} onClick={() => { update({ botRunning: true, growthBase: cfg.balance }); toast.success(cfg.growthTarget > 0 ? `HFT Bot started — target +$${fmt(cfg.growthTarget)}` : "HFT Bot started"); }}>▶ Start HFT Bot</button>
           <button className="btn-dark py-3" onClick={() => { update({ botRunning: false }); toast("Bot stopped"); }}>⏹ Stop Bot</button>
           <button className="btn-success py-3" onClick={() => { closeTrades(undefined, true); update({ closeAllNonce: cfg.closeAllNonce + 1 }); toast.success("All positions closed in profit"); }}>💰 Close All Profit</button>
         </div>
 
         <div className="mt-4 flex items-start justify-between gap-2">
-          <h3 className="text-xl font-bold">Live Simulator Positions ({positions.length})</h3>
+          <h3 className="text-xl font-bold">Live Positions ({positions.length})</h3>
           <div className="text-right text-sm text-muted-foreground">Opened: {stats.opened} · Closed: {stats.closed} · P/L: {stats.pl >= 0 ? "+" : "-"}${fmt(Math.abs(stats.pl))}</div>
         </div>
         {positions.length === 0 ? (
@@ -287,14 +312,14 @@ export function Controller() {
 
       {/* Account */}
       <section className="panel">
-        <h2 className="text-2xl font-bold">🎨 Simulator Logo, Account & Balance</h2>
+        <h2 className="text-2xl font-bold">🎨 Logo, Account & Balance</h2>
         <div className="mt-4 grid grid-cols-2 gap-2">
           <Stat label="Balance" value={fmt(cfg.balance)} />
           <Stat label="Equity" value={fmt(equity)} />
           <Stat label="Floating P/L" value={fmt(floating)} tone="primary" />
           <Stat label="Free Margin" value={fmt(equity)} />
         </div>
-        <Label>🎨 Simulator Theme (All Pages)</Label>
+        <Label>🎨 Theme (All Pages)</Label>
         <ThemePicker value={cfg.simTheme} onChange={(t) => live1("simTheme", t)} darkSub="Black MT5 UI" lightSub="White MT5 UI" />
         <Label>🖥️ Controller Dashboard Theme</Label>
         <ThemePicker value={cfg.ctrlTheme} onChange={(t) => live1("ctrlTheme", t)} darkSub="Dark Panel" lightSub="Light Panel" />
@@ -322,7 +347,7 @@ export function Controller() {
           </div>
         </div>
 
-        <Label>Simulator Left Menu Logo (Preset, Text, Colors or Custom Image)</Label>
+        <Label>Left Menu Logo (Preset, Text, Colors or Custom Image)</Label>
         <div className="space-y-2 rounded-xl border border-border p-3">
           <div className="flex gap-2">
             <div className="flex h-14 w-24 shrink-0 items-center justify-center overflow-hidden rounded-md border border-foreground/30 text-sm font-bold" style={{ background: draft.logoBg, color: draft.logoFg }}>
@@ -375,8 +400,8 @@ export function Controller() {
         <button className="btn-primary mt-4 w-full py-3" onClick={() => {
           const { accountName, company, login, server, email, phone, balance, charge, historyDeposit, swap, commission, logoText, logoBg, logoFg, logoImage } = draft;
           update({ accountName, company, login, server, email, phone, balance, charge, historyDeposit, swap, commission, logoText, logoBg, logoFg, logoImage });
-          toast.success("Changes saved to simulator");
-        }}>💾 Save Changes to Simulator</button>
+          toast.success("Changes saved");
+        }}>💾 Save Changes</button>
 
         <hr className="my-5 border-border" />
         <Label>🔐 Change Controller Lock Password</Label>
