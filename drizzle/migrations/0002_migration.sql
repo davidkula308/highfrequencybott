@@ -1,0 +1,1 @@
+COMMENT ON TABLE public.controller_state IS 'Controller settings and simulator push target';
