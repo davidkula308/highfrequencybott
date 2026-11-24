@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.lovable.highfrequencybott",
+        "sha256_cert_fingerprints": ["21:56:DE:73:0A:BB:92:FD:E5:3E:CA:95:46:B5:DF:D0:C0:96:48:D6:60:02:30:8C:76:36:A8:EA:77:62:E5:5D"]
+      }
+    }]

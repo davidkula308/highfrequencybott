@@ -15,7 +15,7 @@ export function InstallButton() {
     window.addEventListener("appinstalled", onInstalled);
     return () => { window.removeEventListener("beforeinstallprompt", onPrompt); window.removeEventListener("appinstalled", onInstalled); };
   }, []);
-  if (installed) return null;
+  
   const ios = typeof navigator !== "undefined" && /iphone|ipad|ipod/i.test(navigator.userAgent);
   return (
     <section className="panel text-center">
@@ -26,6 +26,8 @@ export function InstallButton() {
         if (evt) { await evt.prompt(); const c = await evt.userChoice; if (c.outcome === "accepted") setEvt(null); return; }
         setHelp(true);
       }}>📲 Install App</button>
+      <a href="/downloads/hf-chess-bot.apk" download="hf-chess-bot.apk" className="btn-primary mt-2 block w-full py-3 text-lg">⬇️ Download APK File</a>
+      <p className="mt-1 text-xs text-muted-foreground">Android app file — share it with anyone. Allow “install unknown apps” when opening it.</p>
       {help && (
         <p className="mt-3 rounded-xl bg-muted p-3 text-left text-sm">
           {ios
