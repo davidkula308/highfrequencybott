@@ -9,7 +9,7 @@ import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
 import logo from "@/assets/logo.png";
 import { pickSide, isWinner, entryPrice, type Position , growthReached } from "@/lib/trade-engine";
-import { jitter } from "@/lib/trade-engine";
+import { jitter, holdMs, staggerMs, scalpProfit } from "@/lib/trade-engine";
 import { LicenseManager } from "./LicenseManager";
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/,/g, " ");
@@ -119,22 +119,31 @@ export function Controller() {
   runningRef.current = cfg.botRunning;
   useEffect(() => {
     if (!cfg.botRunning || sim == null) return;
-    let timer: ReturnType<typeof setTimeout>;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const after = (ms: number, fn: () => void) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
     const launch = () => {
       if (!runningRef.current) return;
-      const now = Date.now();
-      const wave: Position[] = Array.from({ length: Math.max(1, cfg.tradesPerWave) }, () => {
-        const side = pickSide(cfg.execMode, lastMove.current);
-        const win = isWinner(cfg.outcome, cfg.execMode, tradeIdx.current++);
-        return { id: crypto.randomUUID(), side, symbol: cfg.symbol, lot: cfg.lot, open: entryPrice(side, (simRef.current ?? sim) + jitter(sym.pip), cfg.entryPips, sym.pip), openedAt: now, win };
-      });
-      setPositions((p) => [...p, ...wave]);
-      setStats((s) => ({ ...s, opened: s.opened + wave.length }));
-      timer = setTimeout(() => {
-        closeTrades(wave.map((w) => w.id));
-        if (cfg.continuity === "continuous" && runningRef.current) timer = setTimeout(launch, cfg.cooldownSec * 1000);
-        else update({ botRunning: false });
-      }, cfg.holdSec * 1000);
+      const n = Math.max(1, cfg.tradesPerWave);
+      let pending = n, at = 0;
+      for (let i = 0; i < n; i++) {
+        at += i === 0 ? 0 : staggerMs();
+        after(at, () => {
+          if (!runningRef.current) { pending--; return; }
+          const side = pickSide(cfg.execMode, lastMove.current);
+          const win = isWinner(cfg.outcome, cfg.execMode, tradeIdx.current++);
+          const pos: Position = { id: crypto.randomUUID(), side, symbol: cfg.symbol, lot: cfg.lot, open: entryPrice(side, (simRef.current ?? sim) + jitter(sym.pip, 3), cfg.entryPips, sym.pip), openedAt: Date.now(), win };
+          posRef.current = [...posRef.current, pos];
+          setPositions((p) => [...p, pos]);
+          setStats((s) => ({ ...s, opened: s.opened + 1 }));
+          after(holdMs(cfg.holdSec), () => {
+            closeTrades([pos.id]);
+            if (--pending === 0) {
+              if (cfg.continuity === "continuous" && runningRef.current) after(Math.max(200, cfg.cooldownSec * 1000), launch);
+              else update({ botRunning: false });
+            }
+          });
+        });
+      }
     };
     let delay = 0;
     if (cfg.startTime) {
@@ -143,8 +152,8 @@ export function Controller() {
       delay = Math.max(0, t.getTime() - Date.now());
       if (delay > 0) toast.info(`Bot armed — first wave at ${cfg.startTime}`);
     }
-    timer = setTimeout(launch, delay);
-    return () => clearTimeout(timer);
+    after(delay, launch);
+    return () => timers.forEach(clearTimeout);
   }, [cfg.botRunning]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const simRef = useRef(sim); simRef.current = sim;
@@ -158,9 +167,8 @@ export function Controller() {
     let total = 0;
     for (const p of closing) {
       const exit = price + jitter(sym.pip, 2);
-      const raw = (p.side === "BUY" ? exit - p.open : p.open - exit) * p.lot * sym.contract;
-      const floor = cfg.entryPips * sym.pip * p.lot * sym.contract * (0.75 + Math.random() * 0.5);
-      const mag = Math.max(Math.abs(raw), floor) * (0.9 + Math.random() * 0.2);
+      void exit;
+      const mag = scalpProfit(p.lot);
       total += forceProfit || p.win ? mag : -mag;
     }
     setPositions((ps) => ps.filter((p) => !closing.includes(p)));

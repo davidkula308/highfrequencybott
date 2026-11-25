@@ -19,3 +19,13 @@ describe("account growth target", () => {
   it("stops once balance grows by +$100", () => { expect(gr(100, 1000, 1100)).toBe(true); expect(gr(100, 1000, 1099.99)).toBe(false); });
   it("never stops when target is 0", () => { expect(gr(0, 1000, 5000)).toBe(false); });
 });
+
+import { holdMs, scalpProfit } from "@/lib/trade-engine";
+describe("fast trades", () => {
+  it("no trade lasts more than 3 seconds", () => {
+    for (let i = 0; i < 200; i++) expect(holdMs(10)).toBeLessThanOrEqual(3000);
+  });
+  it("small lots close at 0.something profit", () => {
+    for (let i = 0; i < 200; i++) { const p = scalpProfit(0.01); expect(p).toBeGreaterThan(0); expect(p).toBeLessThan(1); }
+  });
+});

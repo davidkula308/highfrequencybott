@@ -29,3 +29,23 @@ export function growthReached(target: number, base: number, balance: number) {
 export function jitter(pip: number, maxPips = 1.5) {
   return (Math.random() * 2 - 1) * maxPips * pip;
 }
+
+/** Max lifetime of any single trade, in ms. */
+export const MAX_HOLD_MS = 3000;
+
+/** Per-trade hold time: random, never above 3 seconds. */
+export function holdMs(holdSec: number) {
+  const cap = Math.min(MAX_HOLD_MS, Math.max(600, holdSec * 1000));
+  return Math.round(600 + Math.random() * (cap - 600));
+}
+
+/** Delay between trade openings inside one wave (ms). */
+export function staggerMs() {
+  return Math.round(80 + Math.random() * 420);
+}
+
+/** Small scalp profit: 0.10–0.99 per 0.01-lot unit... scaled up for bigger lots (0.xx at small lots). */
+export function scalpProfit(lot: number) {
+  const scale = Math.max(1, lot / 0.1);
+  return +((0.1 + Math.random() * 0.89) * scale).toFixed(2);
+}
