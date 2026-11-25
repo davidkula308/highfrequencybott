@@ -1,0 +1,120 @@
+import { useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import { manageLicenses } from "@/lib/license.functions";
+
+type Lic = { id: string; license_key: string; app_id: string; label: string; status: string; plan: string; expires_at: string | null; device_id: string | null; activated_at: string | null; last_seen_at: string | null };
+
+export function LicenseManager({ onClose }: { onClose: () => void }) {
+  const fn = useServerFn(manageLicenses);
+  const [ident, setIdent] = useState("");
+  const [authed, setAuthed] = useState("");
+  const [list, setList] = useState<Lic[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [appId, setAppId] = useState("hfcb");
+  const [label, setLabel] = useState("");
+  const [plan, setPlan] = useState("lifetime");
+  const [days, setDays] = useState(7);
+  const [filter, setFilter] = useState("all");
+  const [showId, setShowId] = useState(false);
+  const [newIdent, setNewIdent] = useState("");
+
+  async function run(action: object, id = authed) {
+    setBusy(true);
+    try {
+      const r = await fn({ data: { identifier: id, action: JSON.stringify(action) } });
+      if (!r.ok) { toast.error(r.error); return false; }
+      setList(JSON.parse(r.licenses)); return true;
+    } catch { toast.error("Could not reach the server"); return false; } finally { setBusy(false); }
+  }
+
+  if (!authed) return (
+    <Shell onClose={onClose}>
+      <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); if (await run({ op: "list" }, ident)) setAuthed(ident); }}>
+        <div className="font-bold">Enter license manager identifier</div>
+        <input type="password" className="field" value={ident} onChange={(e) => setIdent(e.target.value)} autoFocus autoComplete="off" />
+        <button className="btn-primary w-full py-3" disabled={busy}>{busy ? "Checking…" : "Open"}</button>
+      </form>
+    </Shell>
+  );
+
+  const apps = [...new Set(["hfcb", ...list.map((l) => l.app_id)])];
+  const shown = list.filter((l) => filter === "all" || l.app_id === filter);
+  const state = (l: Lic) => l.status !== "active" ? l.status : l.expires_at && new Date(l.expires_at) < new Date() ? "expired" : "active";
+
+  return (
+    <Shell onClose={onClose}>
+      <div className="space-y-2 rounded-xl border border-border p-3">
+        <div className="font-bold">➕ Generate license key</div>
+        <input className="field" placeholder="Customer name / note" value={label} onChange={(e) => setLabel(e.target.value)} />
+        <input className="field" placeholder="App ID (e.g. hfcb)" value={appId} onChange={(e) => setAppId(e.target.value)} list="lic-apps" />
+        <datalist id="lic-apps">{apps.map((a) => <option key={a} value={a} />)}</datalist>
+        <div className="flex flex-wrap gap-2">
+          {[["lifetime", "Lifetime"], ["30days", "30 days"], ["custom", "Custom"]].map(([v, t]) => (
+            <button key={v} className={`chip ${plan === v ? "border-primary text-primary" : ""}`} onClick={() => setPlan(v!)}>{t}</button>
+          ))}
+          {plan === "custom" && <input className="field w-24" type="number" min={1} value={days} onChange={(e) => setDays(+e.target.value)} />}
+          {plan === "custom" && <span className="self-center text-sm text-muted-foreground">days</span>}
+        </div>
+        <button className="btn-primary w-full py-2" disabled={busy} onClick={async () => { if (await run({ op: "create", appId, label, plan, days })) { setLabel(""); toast.success("Key generated"); } }}>Generate</button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-bold">Keys ({shown.length})</span>
+        <select className="field w-auto" value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <option value="all">All apps</option>{apps.map((a) => <option key={a}>{a}</option>)}
+        </select>
+      </div>
+      <div className="space-y-2">
+        {shown.map((l) => (
+          <div key={l.id} className="space-y-2 rounded-xl border border-border p-3 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <code className="font-mono text-base font-bold">{l.license_key}</code>
+              <button className="chip" onClick={() => { navigator.clipboard.writeText(l.license_key); toast.success("Copied"); }}>Copy</button>
+            </div>
+            <div className="text-muted-foreground">{l.label || "—"} · app <b>{l.app_id}</b> · <b className={state(l) === "active" ? "text-success" : "text-destructive"}>{state(l)}</b></div>
+            <div className="text-muted-foreground">{l.plan === "lifetime" ? "Lifetime" : `Expires ${new Date(l.expires_at!).toLocaleDateString()}`}</div>
+            <div className="break-all text-muted-foreground">Device: {l.device_id ?? "not activated yet"}</div>
+            <div className="flex flex-wrap gap-2">
+              {l.status !== "active" && <button className="chip" onClick={() => run({ op: "setStatus", id: l.id, status: "active" })}>Activate</button>}
+              {l.status === "active" && <button className="chip" onClick={() => run({ op: "setStatus", id: l.id, status: "suspended" })}>Suspend</button>}
+              {l.status !== "revoked" && <button className="chip" onClick={() => confirm("Revoke this key?") && run({ op: "setStatus", id: l.id, status: "revoked" })}>Revoke</button>}
+              <button className="chip" onClick={() => run({ op: "setPlan", id: l.id, plan: "lifetime" })}>Lifetime</button>
+              <button className="chip" onClick={() => run({ op: "setPlan", id: l.id, plan: "30days" })}>30 days</button>
+              <button className="chip" onClick={() => { const d = prompt("Number of days from today:", "7"); if (d && +d > 0) run({ op: "setPlan", id: l.id, plan: "custom", days: +d }); }}>Custom</button>
+              <button className="chip" onClick={() => { const d = prompt("New device ID (leave empty so the next device that enters the key gets registered):", ""); if (d !== null) run({ op: "resetDevice", id: l.id, deviceId: d }); }}>Change device</button>
+              <button className="chip" onClick={() => confirm("Delete this key permanently?") && run({ op: "delete", id: l.id })}>Delete</button>
+            </div>
+          </div>
+        ))}
+        {!shown.length && <div className="text-muted-foreground">No keys yet.</div>}
+      </div>
+
+      <div className="space-y-2 rounded-xl border border-border p-3">
+        <div className="flex items-center justify-between">
+          <span className="font-bold">🔑 Manager identifier</span>
+          <button className="chip" onClick={() => setShowId((s) => !s)}>{showId ? "Hide" : "Show"}</button>
+        </div>
+        {showId && <code className="block font-mono">{authed}</code>}
+        <div className="flex gap-2">
+          <input type="password" className="field" placeholder="New identifier" value={newIdent} onChange={(e) => setNewIdent(e.target.value)} />
+          <button className="chip shrink-0" onClick={async () => { if (await run({ op: "changeIdentifier", next: newIdent })) { setAuthed(newIdent); setNewIdent(""); toast.success("Identifier changed"); } }}>Change</button>
+        </div>
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-background p-4">
+      <div className="mx-auto max-w-xl space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-black">🛡️ License Management</h2>
+          <button className="chip" onClick={onClose}>Close</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}

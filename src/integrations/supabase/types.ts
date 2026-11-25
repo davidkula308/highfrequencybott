@@ -41,6 +41,63 @@ export type Database = {
         }
         Relationships: []
       }
+      license_settings: {
+        Row: {
+          id: string
+          manager_hash: string
+        }
+        Insert: {
+          id: string
+          manager_hash: string
+        }
+        Update: {
+          id?: string
+          manager_hash?: string
+        }
+        Relationships: []
+      }
+      licenses: {
+        Row: {
+          activated_at: string | null
+          app_id: string
+          created_at: string
+          device_id: string | null
+          expires_at: string | null
+          id: string
+          label: string
+          last_seen_at: string | null
+          license_key: string
+          plan: string
+          status: string
+        }
+        Insert: {
+          activated_at?: string | null
+          app_id?: string
+          created_at?: string
+          device_id?: string | null
+          expires_at?: string | null
+          id?: string
+          label?: string
+          last_seen_at?: string | null
+          license_key: string
+          plan?: string
+          status?: string
+        }
+        Update: {
+          activated_at?: string | null
+          app_id?: string
+          created_at?: string
+          device_id?: string | null
+          expires_at?: string | null
+          id?: string
+          label?: string
+          last_seen_at?: string | null
+          license_key?: string
+          plan?: string
+          status?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never

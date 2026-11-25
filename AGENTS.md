@@ -32,3 +32,4 @@ use the editor.
 - Controller settings flow through `publishConfig` (src/lib/controller-store.ts), which pushes to the `controller_state` row via password-checked server functions; each save is also POSTed (Bearer key) to the simulator's receiver URL stored server-side in that row; `/api/public/simulator-config` remains a read-only fallback feed. One sync path keeps both apps consistent.
 
 - Installability is manifest-only (public/manifest.webmanifest, no service worker) so previews never cache stale builds.
+- License keys: central license server lives in src/lib/license.server.ts, exposed to other apps via /api/public/license (check + identifier-protected manage); keys are bound to a browser-generated device ID because web apps cannot read MAC addresses.

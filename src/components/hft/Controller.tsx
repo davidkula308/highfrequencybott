@@ -9,6 +9,7 @@ import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
 import logo from "@/assets/logo.png";
 import { pickSide, isWinner, entryPrice, type Position , growthReached } from "@/lib/trade-engine";
+import { LicenseManager } from "./LicenseManager";
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/,/g, " ");
 const APP_VERSION = "v2.9.0";
@@ -54,6 +55,7 @@ export function Controller() {
   const tradeIdx = useRef(0);
   const [locked, setLocked] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
+  const [licOpen, setLicOpen] = useState(false);
   const [push, setPush] = useState({ url: "", hasKey: false });
   const sync = useSyncStatus();
   const loadFn = useServerFn(loadRemoteConfig);
@@ -411,6 +413,11 @@ export function Controller() {
         </div>
         
       </section>
+
+      <section className="panel">
+        <button className="btn-primary w-full py-3" onClick={() => setLicOpen(true)}>🛡️ License Management</button>
+      </section>
+      {licOpen && <LicenseManager onClose={() => setLicOpen(false)} />}
 
       <SimulatorLink initialUrl={push.url} hasKey={push.hasKey} />
 
