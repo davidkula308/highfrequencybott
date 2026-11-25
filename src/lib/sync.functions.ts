@@ -54,7 +54,7 @@ async function deliver(config: unknown): Promise<"sent" | "failed" | "off"> {
   try {
     const r = await fetch(data.push_url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.push_key}` },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env["REMOTE_CONTROL_KEY"] || data.push_key}` },
       body: JSON.stringify(config),
       signal: AbortSignal.timeout(8000),
     });
