@@ -9,6 +9,7 @@ import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
 import logo from "@/assets/logo.png";
 import { pickSide, isWinner, entryPrice, type Position , growthReached } from "@/lib/trade-engine";
+import { jitter } from "@/lib/trade-engine";
 import { LicenseManager } from "./LicenseManager";
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/,/g, " ");
@@ -125,7 +126,7 @@ export function Controller() {
       const wave: Position[] = Array.from({ length: Math.max(1, cfg.tradesPerWave) }, () => {
         const side = pickSide(cfg.execMode, lastMove.current);
         const win = isWinner(cfg.outcome, cfg.execMode, tradeIdx.current++);
-        return { id: crypto.randomUUID(), side, symbol: cfg.symbol, lot: cfg.lot, open: entryPrice(side, simRef.current ?? sim, cfg.entryPips, sym.pip), openedAt: now, win };
+        return { id: crypto.randomUUID(), side, symbol: cfg.symbol, lot: cfg.lot, open: entryPrice(side, (simRef.current ?? sim) + jitter(sym.pip), cfg.entryPips, sym.pip), openedAt: now, win };
       });
       setPositions((p) => [...p, ...wave]);
       setStats((s) => ({ ...s, opened: s.opened + wave.length }));
@@ -156,8 +157,10 @@ export function Controller() {
     const closing = posRef.current.filter((p) => !ids || ids.includes(p.id));
     let total = 0;
     for (const p of closing) {
-      const raw = (p.side === "BUY" ? price - p.open : p.open - price) * p.lot * sym.contract;
-      const mag = Math.max(Math.abs(raw), cfg.entryPips * sym.pip * p.lot * sym.contract);
+      const exit = price + jitter(sym.pip, 2);
+      const raw = (p.side === "BUY" ? exit - p.open : p.open - exit) * p.lot * sym.contract;
+      const floor = cfg.entryPips * sym.pip * p.lot * sym.contract * (0.75 + Math.random() * 0.5);
+      const mag = Math.max(Math.abs(raw), floor) * (0.9 + Math.random() * 0.2);
       total += forceProfit || p.win ? mag : -mag;
     }
     setPositions((ps) => ps.filter((p) => !closing.includes(p)));

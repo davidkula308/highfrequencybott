@@ -24,3 +24,8 @@ export function entryPrice(side: "BUY" | "SELL", live: number, pips: number, pip
 export function growthReached(target: number, base: number, balance: number) {
   return target > 0 && balance - base >= target;
 }
+
+/** Small random price offset (±maxPips) so trades in a wave never open/close at identical prices. */
+export function jitter(pip: number, maxPips = 1.5) {
+  return (Math.random() * 2 - 1) * maxPips * pip;
+}
