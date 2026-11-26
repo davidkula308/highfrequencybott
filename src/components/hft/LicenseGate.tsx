@@ -3,6 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { activateLicense } from "@/lib/license.functions";
 import { hardwareDeviceId } from "@/lib/device-id";
+import { setControllerIdentity } from "@/lib/controller-store";
 import { LicenseManager } from "./LicenseManager";
 
 const KKEY = "hfcb.license.key";
@@ -20,7 +21,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
     setBusy(true);
     try {
       const r = await fn({ data: { key: k, deviceId: d } });
-      if (r.ok) { localStorage.setItem(KKEY, k); setState("ok"); }
+      if (r.ok && r.scopeId) { setControllerIdentity(k, d, r.scopeId); localStorage.setItem(KKEY, k); setState("ok"); }
       else { setMsg(r.message); setState("locked"); }
     } catch { setMsg("Could not reach the license server. Check your internet."); setState("locked"); }
     finally { setBusy(false); }

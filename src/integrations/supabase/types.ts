@@ -17,6 +17,7 @@ export type Database = {
       controller_state: {
         Row: {
           config: Json
+          connection_token: string
           id: string
           password_hash: string
           push_key: string
@@ -25,6 +26,7 @@ export type Database = {
         }
         Insert: {
           config?: Json
+          connection_token?: string
           id: string
           password_hash: string
           push_key?: string
@@ -33,6 +35,7 @@ export type Database = {
         }
         Update: {
           config?: Json
+          connection_token?: string
           id?: string
           password_hash?: string
           push_key?: string

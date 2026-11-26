@@ -1,29 +1,33 @@
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
+import { Copy, Eye, EyeOff, Save } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { setPushTarget } from "@/lib/sync.functions";
-import { sessionPassword, useSyncStatus, syncStatus } from "@/lib/controller-store";
+import { sessionPassword, controllerCredentials, useSyncStatus, syncStatus } from "@/lib/controller-store";
 
-export const SIMULATOR_PROMPT = `Reconnect this MetaTrader-style simulator to my remote controller app, "High Frequency Chess Bot". This project may already contain the receiver; inspect the current implementation first and preserve the existing simulator database, trading engine, admin controls, and positions. Do not rebuild working features or reset/migrate the database.
+export const SIMULATOR_PROMPT = `Make this trading app private per customer and connect it to the remote controller at https://highfrequencybott.lovable.app. Preserve existing data and trading rules; do not rotate any secrets.
 
-Controller-to-simulator contract:
-- The controller sends HTTPS POST requests to /api/public/remote-config.
-- Keep REMOTE_CONTROL_KEY server-only. Require Authorization: Bearer <REMOTE_CONTROL_KEY>; return 401 when missing or incorrect. Validate the JSON settings, apply them to the existing shared simulator state, and return 200 with {"ok":true} when accepted. Never expose, print, or commit the secret.
-- Preserve live application of remote settings and the simulator's own admin controls; the newest valid update wins.
-- Keep compatibility with these settings: botRunning, closeAllNonce, execMode (buy | sell | both | candle | winlose), outcome (win | winlose), symbol, lot, entryPips, tradesPerWave, cooldownSec, holdSec, startTime, continuity (single | continuous), simTheme (auto | dark | light), logoText, logoBg, logoFg, logoImage, accountName, company, login, server, email, phone, balance, charge, historyDeposit, swap, commission, version, updatedAt. Ignore unknown fields and reject invalid values.
+Each customer's trades, deposits, balances, positions, history, settings, tick jobs, admin commands, and live subscriptions must use their own authenticated scope. Never read or write global/default account state. The same customer may pair multiple apps to one controller scope; different customers must never affect each other. Device fingerprints alone do not identify customers.
 
-Vercel deployment requirements:
-- Ensure the production deployment has the same REMOTE_CONTROL_KEY value as the controller's saved key. If it is unavailable, ask me to set it securely; do not silently generate a different key. If rotation is necessary, tell me to update both apps.
-- Keep /api/public/tick protected. Configure a Vercel Cron job to call it every minute, adapting the existing handler to Vercel's scheduled GET request and CRON_SECRET authorization while retaining any needed POST compatibility. Never make the tick endpoint unauthenticated.
-- Keep secrets out of browser code, logs, and responses.
+Add a private pairing form for the controller's Private account ID and Private pairing key. Authenticate the local user/device before storing that pairing; prevent pairing changes from reading another customer's data. Keep credentials server-side and bind all reads/writes to the authenticated pairing, not a client-supplied scope.
 
-After changes, run the project's checks and report: whether the receiver is deployed, its full production URL ending in /api/public/remote-config, whether the matching key is configured (yes/no only), and whether the per-minute tick schedule is active. Test that a valid key is accepted and a missing/incorrect key gets 401 without revealing any key.`;
+Protocol version 1:
+- GET and POST /api/public/remote-config must require Authorization: Bearer <REMOTE_CONTROL_KEY>, X-Controller-Scope, and X-Controller-Token. Never expose the transport secret.
+- Verify scope/token server-side by GET https://highfrequencybott.lovable.app/api/public/simulator-config?scopeId=<encoded-scope>, with Authorization: Bearer <X-Controller-Token>. Require 200 plus ok:true, isolationVersion:1 and the exact scopeId. Reject revoked/expired/unpaired credentials and never fallback to global data.
+- GET is a read-only capability handshake; return {ok:true,isolationVersion:1,scopeId:<verified-scope>} only after isolation is implemented on every path. No trades/settings may change during GET.
+- POST receives settings plus scopeId and isolationVersion:1. Require matching body/header scope, validate the settings, then update only that verified customer's state. Return {ok:true,isolationVersion:1,scopeId:<verified-scope>} only on successful persistence.
+- Scope botRunning, closeAllNonce, execMode, outcome, symbol, lot, entryPips, tradesPerWave, cooldownSec, holdSec, startTime, continuity, growthTarget, growthBase, simTheme, logo fields, profile fields, balance, charge, historyDeposit, swap, commission, version and updatedAt. Existing trading/admin paths must use the same private state. Validate owner identity for tick jobs and live subscriptions too.
+- Return 401 for missing/invalid credentials; do not use query-string tokens or public global feeds. Support OPTIONS with the required headers where needed, but no public account data.
 
-export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasKey: boolean }) {
+Test two actual signed-in/activated customers: A's deposit, trades, close-all, password/settings changes never affect B; B cannot read/write A by substituting scope; A's own paired apps reflect A. Publish and verify the receiver handshake and a full trade/deposit flow. Do not claim isolation is finished if any global path remains.`;
+
+export function SimulatorLink({ initialUrl, hasKey, scopeId, connectionToken }: { initialUrl: string; hasKey: boolean; scopeId: string; connectionToken: string }) {
   const [url, setUrl] = useState(initialUrl);
   const [key, setKey] = useState("");
   const [saving, setSaving] = useState(false);
   const [keySaved, setKeySaved] = useState(hasKey);
+  const [showPairing, setShowPairing] = useState(false);
   const fn = useServerFn(setPushTarget);
   useSyncStatus();
   const copy = async (t: string, what: string) => {
@@ -39,7 +43,7 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
     <section className="panel">
       <h2 className="text-2xl font-bold">🔗 Connection</h2>
       <p className="mt-1 text-muted-foreground">
-        Every change you make here is sent straight to your trading app.
+        Your private trading connection.
       </p>
 
       <div className="mt-3 flex items-center gap-2 text-sm">
@@ -49,10 +53,24 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
         <span>
           {delivered === "sent"
             ? "Received the latest settings"
+            : delivered === "private_required"
+              ? "Trading app needs private pairing before connecting"
             : delivered === "failed"
               ? "Did not accept the last change"
               : "Not connected yet"}
         </span>
+      </div>
+
+      <label htmlFor="private-account-id" className="mb-2 mt-4 block font-medium text-muted-foreground">Private account ID</label>
+      <div className="flex min-w-0 gap-2">
+        <input id="private-account-id" className="field min-w-0 font-mono text-xs" readOnly value={scopeId} />
+        <Button type="button" variant="outline" size="icon" className="shrink-0" title="Copy private account ID" aria-label="Copy private account ID" onClick={() => copy(scopeId, "Private account ID")}><Copy /></Button>
+      </div>
+      <label htmlFor="private-pairing-key" className="mb-2 mt-4 block font-medium text-muted-foreground">Private pairing key</label>
+      <div className="flex min-w-0 gap-2">
+        <input id="private-pairing-key" className="field min-w-0 font-mono text-xs" type={showPairing ? "text" : "password"} autoComplete="off" readOnly value={connectionToken} />
+        <Button type="button" variant="outline" size="icon" className="shrink-0" title={showPairing ? "Hide pairing key" : "Show pairing key"} aria-label={showPairing ? "Hide pairing key" : "Show pairing key"} onClick={() => setShowPairing(!showPairing)}>{showPairing ? <EyeOff /> : <Eye />}</Button>
+        <Button type="button" variant="outline" size="icon" className="shrink-0" title="Copy private pairing key" aria-label="Copy private pairing key" onClick={() => copy(connectionToken, "Private pairing key")}><Copy /></Button>
       </div>
 
       <label
@@ -64,7 +82,7 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
       <input
         id="simulator-receiver-url"
         className="field"
-        placeholder="https://your-simulator-host/api/public/remote-config"
+        placeholder="https://your-trading-app.lovable.app/api/public/remote-config"
         value={url}
         onChange={(e) => setUrl(e.target.value.trim())}
       />
@@ -85,8 +103,8 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
         value={key}
         onChange={(e) => setKey(e.target.value.trim())}
       />
-      <button
-        className="btn-primary mt-3 w-full py-3"
+      <Button
+        className="mt-3 w-full"
         disabled={saving}
         onClick={async () => {
           if (url && !url.startsWith("https://")) {
@@ -95,9 +113,9 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
           }
           setSaving(true);
           try {
-            const r = await fn({ data: { password: sessionPassword.get(), url, key } });
+            const r = await fn({ data: { ...controllerCredentials(), password: sessionPassword.get(), url, key } });
             if (!r.ok) {
-              toast.error("Could not save connection");
+              toast.error("Could not save connection. Use the published Lovable or Vercel receiver address.");
               return;
             }
             if (key) setKeySaved(true);
@@ -105,6 +123,7 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
             syncStatus.delivered = r.test;
             syncStatus.listeners.forEach((l) => l());
             if (r.test === "sent") toast.success("Connected — settings received");
+            else if (r.test === "private_required") toast.error("Your trading app needs the private pairing update first. No settings were sent.");
             else if (r.test === "failed")
               toast.error("Saved, but it was refused. Check the address and key.");
             else toast("Connection removed");
@@ -113,19 +132,20 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
           }
         }}
       >
-        {saving ? "Testing…" : "💾 Save & Test Connection"}
-      </button>
+        <Save />{saving ? "Testing…" : "Save & Test Connection"}
+      </Button>
 
       <hr className="my-5 border-border" />
       <p className="text-sm text-muted-foreground">
         Paste this verification and setup message into the trading app project&apos;s chat:
       </p>
-      <button
-        className="chip mt-2 w-full justify-center"
+      <Button
+        variant="outline"
+        className="mt-2 w-full"
         onClick={() => copy(SIMULATOR_PROMPT, "Setup message")}
       >
-        📋 Copy setup message
-      </button>
+        <Copy />Copy setup message
+      </Button>
     </section>
   );
 }

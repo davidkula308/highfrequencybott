@@ -20,7 +20,7 @@ export function expiryFor(plan: string, days?: number): string | null {
   return new Date(Date.now() + d * 86400000).toISOString();
 }
 
-export type CheckResult = { ok: boolean; code: "ok" | "not_found" | "revoked" | "suspended" | "expired" | "wrong_device" | "wrong_app"; message: string; expiresAt?: string | null; plan?: string };
+export type CheckResult = { ok: boolean; code: "ok" | "not_found" | "revoked" | "suspended" | "expired" | "wrong_device" | "wrong_app"; message: string; expiresAt?: string | null; plan?: string; scopeId?: string };
 
 export async function checkLicense(key: string, deviceId: string, appId: string): Promise<CheckResult> {
   const db = await admin();
@@ -34,7 +34,7 @@ export async function checkLicense(key: string, deviceId: string, appId: string)
     return { ok: false, code: "wrong_device", message: "Device not registered with this key. Please contact admin to change the device ID to your new device, or get a new key." };
   const now = new Date().toISOString();
   await db.from("licenses").update(l.device_id ? { last_seen_at: now } : { device_id: deviceId, activated_at: now, last_seen_at: now }).eq("id", l.id);
-  return { ok: true, code: "ok", message: "Licensed", expiresAt: l.expires_at, plan: l.plan };
+  return { ok: true, code: "ok", message: "Licensed", expiresAt: l.expires_at, plan: l.plan, scopeId: `license:${l.id}` };
 }
 
 export async function verifyManager(identifier: string) {

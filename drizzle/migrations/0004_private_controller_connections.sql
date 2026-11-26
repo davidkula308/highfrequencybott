@@ -1,0 +1,3 @@
+ALTER TABLE public.controller_state ADD COLUMN connection_token text NOT NULL DEFAULT '';
+COMMENT ON COLUMN public.controller_state.connection_token IS 'Private per-license pairing credential; never usable for another controller scope.';
+COMMENT ON TABLE public.controller_state IS 'Private controller accounts keyed by license:<license UUID>. The legacy default row is retained only for initial password verification and is not a trading feed.';

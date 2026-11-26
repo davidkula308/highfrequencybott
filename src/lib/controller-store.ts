@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { pushRemoteConfig } from "./sync.functions";
+import { privateStorageKey, type ControllerCredentials } from "./controller-isolation";
 
 export type ThemeMode = "auto" | "dark" | "light";
 export type ExecMode = "buy" | "sell" | "both" | "candle" | "winlose";
@@ -52,40 +53,61 @@ export const DEFAULT_CONFIG: Config = {
   updatedAt: new Date(0).toISOString(),
 };
 
-const KEY = "hfcb.config.v1";
-const HKEY = "hfcb.history.v1";
 const listeners = new Set<() => void>();
 let current: Config | null = null;
+let identity: (ControllerCredentials & { scopeId: string }) | null = null;
+
+export function setControllerIdentity(licenseKey: string, deviceId: string, scopeId: string) {
+  privateStorageKey(scopeId, "config");
+  clearTimeout(pushTimer);
+  identity = { licenseKey, deviceId, scopeId };
+  current = null;
+  syncStatus.delivered = "off";
+  setSync("idle");
+  listeners.forEach((l) => l());
+}
+export function controllerCredentials(): ControllerCredentials {
+  if (!identity) throw new Error("Activate your license first");
+  return { licenseKey: identity.licenseKey, deviceId: identity.deviceId };
+}
+function storageKey(kind: "config" | "history" | "password") {
+  if (!identity) throw new Error("Activate your license first");
+  return privateStorageKey(identity.scopeId, kind);
+}
 
 function load(): Config {
   if (current) return current;
-  try { current = { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; }
+  try { current = { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem(storageKey("config")) || "{}") }; }
   catch { current = { ...DEFAULT_CONFIG }; }
-  return current!;
+  return current ?? { ...DEFAULT_CONFIG };
 }
 
-const SKEY = "hfcb.session.pw";
-export const sessionPassword = { get: () => sessionStorage.getItem(SKEY) || "", set: (p: string) => sessionStorage.setItem(SKEY, p) };
+export const sessionPassword = { get: () => sessionStorage.getItem(storageKey("password")) || "", set: (p: string) => sessionStorage.setItem(storageKey("password"), p) };
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
-export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off", listeners: new Set<() => void>() };
+export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off" | "private_required", listeners: new Set<() => void>() };
 function setSync(st: typeof syncStatus.state) { syncStatus.state = st; syncStatus.listeners.forEach((l) => l()); }
 
 function schedulePush() {
   clearTimeout(pushTimer);
+  const credentials = controllerCredentials();
+  const password = sessionPassword.get();
+  const config = JSON.stringify(load());
+  const scopeId = identity?.scopeId;
   setSync("saving");
   pushTimer = setTimeout(async () => {
     try {
-      const r = await pushRemoteConfig({ data: { password: sessionPassword.get(), config: JSON.stringify(load()) } });
+      const r = await pushRemoteConfig({ data: { ...credentials, password, config } });
+      if (identity?.scopeId !== scopeId) return;
       if (r.ok && "delivered" in r) syncStatus.delivered = r.delivered;
       setSync(r.ok ? "saved" : "error");
-    } catch { setSync("error"); }
+    } catch { if (identity?.scopeId === scopeId) setSync("error"); }
   }, 400);
 }
 
 /** Replace local config with the online copy (used after unlocking). */
 export function hydrateConfig(remote: Partial<Config>) {
-  current = { ...DEFAULT_CONFIG, ...load(), ...remote };
-  localStorage.setItem(KEY, JSON.stringify(current));
+  current = { ...DEFAULT_CONFIG, ...remote };
+  localStorage.setItem(storageKey("config"), JSON.stringify(current));
   listeners.forEach((l) => l());
 }
 
@@ -93,7 +115,7 @@ export function hydrateConfig(remote: Partial<Config>) {
 export function publishConfig(patch: Partial<Config>) {
   const next = { ...load(), ...patch, version: load().version + 1, updatedAt: new Date().toISOString() };
   current = next;
-  localStorage.setItem(KEY, JSON.stringify(next));
+  localStorage.setItem(storageKey("config"), JSON.stringify(next));
   listeners.forEach((l) => l());
   schedulePush();
   return next;
@@ -113,11 +135,11 @@ export function useConfig() {
 }
 
 export function getHistory(): HistoryRow[] {
-  try { return JSON.parse(localStorage.getItem(HKEY) || "[]"); } catch { return []; }
+  try { return JSON.parse(localStorage.getItem(storageKey("history")) || "[]"); } catch { return []; }
 }
 export function addHistory(r: Omit<HistoryRow, "id" | "at">) {
   const rows = [{ ...r, id: crypto.randomUUID(), at: new Date().toISOString() }, ...getHistory()];
-  localStorage.setItem(HKEY, JSON.stringify(rows.slice(0, 100)));
+  localStorage.setItem(storageKey("history"), JSON.stringify(rows.slice(0, 100)));
   return rows;
 }
 export function useSyncStatus() {
