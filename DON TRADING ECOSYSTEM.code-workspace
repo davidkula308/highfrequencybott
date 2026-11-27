@@ -1,0 +1,20 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"name": "metatraderrr",
+			"path": "../metatraderrr"
+		},
+		{
+			"name": "binanceappp",
+			"path": "../binanceappp"
+		},
+		{
+			"name": "exnessbroker",
+			"path": "../exnessbroker"
+		}
+	],
+	"settings": {}
+}
