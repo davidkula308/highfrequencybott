@@ -12,13 +12,3 @@ export const manageLicenses = createServerFn({ method: "POST" })
     const r = await manage(data.identifier, JSON.parse(data.action) as ManageAction);
     return r.ok ? { ok: true as const, licenses: JSON.stringify(r.licenses) } : r;
   });
-
-export const redeemHandoff = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ token: z.string().min(16).max(512), deviceId: z.string().min(8).max(100) }).parse(d))
-  .handler(async ({ data }) => {
-    const { consumeHandoff } = await import("./tenant.server");
-    const t = await consumeHandoff(data.token, data.deviceId);
-    if (!t?.licenseKey) return { ok: false as const, message: "This registration link is invalid or was already used." };
-    const r = await checkLicense(t.licenseKey, data.deviceId, APP_ID);
-    return r.ok ? { ...r, licenseKey: t.licenseKey } : r;
-  });

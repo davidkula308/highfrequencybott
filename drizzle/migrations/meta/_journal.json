@@ -29,20 +29,6 @@
       "when": 1795593613588,
       "tag": "0003_licenses",
       "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "7",
-      "when": 1795710488105,
-      "tag": "0004_private_controller_connections",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "7",
-      "when": 1795783453299,
-      "tag": "0005_controller_tenant_owner",
-      "breakpoints": true
     }
   ]
 }

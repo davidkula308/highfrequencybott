@@ -3,7 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { getLivePrice } from "@/lib/prices.functions";
 import { SYMBOLS, BROKERS } from "@/lib/symbols";
-import { useConfig, addHistory, hydrateConfig, sessionPassword, controllerCredentials, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
+import { useConfig, addHistory, hydrateConfig, sessionPassword, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
 import { loadRemoteConfig, changePassword } from "@/lib/sync.functions";
 import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
@@ -57,7 +57,7 @@ export function Controller() {
   const [locked, setLocked] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
   const [licOpen, setLicOpen] = useState(false);
-  const [push, setPush] = useState({ url: "", hasKey: false, scopeId: "", connectionToken: "" });
+  const [push, setPush] = useState({ url: "", hasKey: false });
   const sync = useSyncStatus();
   const loadFn = useServerFn(loadRemoteConfig);
   const changeFn = useServerFn(changePassword);
@@ -118,7 +118,7 @@ export function Controller() {
   const runningRef = useRef(cfg.botRunning);
   runningRef.current = cfg.botRunning;
   useEffect(() => {
-    if (locked || !cfg.botRunning || sim == null) return;
+    if (!cfg.botRunning || sim == null) return;
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const after = (ms: number, fn: () => void) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
     const launch = () => {
@@ -154,7 +154,7 @@ export function Controller() {
     }
     after(delay, launch);
     return () => timers.forEach(clearTimeout);
-  }, [cfg.botRunning, locked]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cfg.botRunning]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const simRef = useRef(sim); simRef.current = sim;
   const posRef = useRef(positions); posRef.current = positions;
@@ -196,12 +196,12 @@ export function Controller() {
         <form className="panel w-full max-w-sm space-y-4" onSubmit={async (e) => {
           e.preventDefault(); setUnlocking(true);
           try {
-            const r = await loadFn({ data: { ...controllerCredentials(), password: unlockPw } });
+            const r = await loadFn({ data: { password: unlockPw } });
             if (!r.ok) { toast.error("Wrong password"); return; }
             sessionPassword.set(unlockPw);
-            setPush({ url: r.pushUrl, hasKey: r.hasPushKey, scopeId: r.scopeId, connectionToken: r.connectionToken });
+            setPush({ url: r.pushUrl, hasKey: r.hasPushKey });
             const remote = JSON.parse(r.config || "{}") as Partial<Config>;
-            hydrateConfig(remote); setDraft({ ...cfg, ...remote });
+            if (Object.keys(remote).length) { hydrateConfig(remote); setDraft((d) => ({ ...d, ...remote })); }
             setLocked(false); setUnlockPw("");
           } catch { toast.error("Could not reach the server"); } finally { setUnlocking(false); }
         }}>
@@ -420,7 +420,7 @@ export function Controller() {
         <Label>🔐 Change Controller Lock Password</Label>
         <div className="flex gap-2">
           <input type="password" className="field" placeholder="Enter new password..." value={newPw} onChange={(e) => setNewPw(e.target.value)} />
-          <button className="chip shrink-0" onClick={async () => { if (newPw.length < 4) { toast.error("At least 4 characters"); return; } const r = await changeFn({ data: { ...controllerCredentials(), password: sessionPassword.get(), next: newPw } }); if (!r.ok) { toast.error("Could not update password"); return; } sessionPassword.set(newPw); setNewPw(""); toast.success("Password updated"); }}>Update</button>
+          <button className="chip shrink-0" onClick={async () => { if (newPw.length < 4) { toast.error("At least 4 characters"); return; } const r = await changeFn({ data: { password: sessionPassword.get(), next: newPw } }); if (!r.ok) { toast.error("Could not update password"); return; } sessionPassword.set(newPw); setNewPw(""); toast.success("Password updated"); }}>Update</button>
         </div>
         
       </section>
@@ -430,7 +430,7 @@ export function Controller() {
       </section>
       {licOpen && <LicenseManager onClose={() => setLicOpen(false)} />}
 
-      <SimulatorLink initialUrl={push.url} hasKey={push.hasKey} scopeId={push.scopeId} connectionToken={push.connectionToken} />
+      <SimulatorLink initialUrl={push.url} hasKey={push.hasKey} />
 
       <section id="ota" className="panel">
         <div className="flex flex-wrap items-center gap-2">
