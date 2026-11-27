@@ -1,8 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { confirmsIsolation, receiverUrl } from "./controller-isolation";
+import { normalizeCustomerId } from "./customer-id";
 
 const access = z.object({ password: z.string().min(1).max(100), licenseKey: z.string().min(4).max(64), deviceId: z.string().min(8).max(100) });
+const customer = { customerId: z.string().max(100).optional() };
 
 export const checkPassword = createServerFn({ method: "POST" })
   .inputValidator((d) => access.parse(d))
@@ -22,7 +24,7 @@ export const loadRemoteConfig = createServerFn({ method: "POST" })
   });
 
 export const pushRemoteConfig = createServerFn({ method: "POST" })
-  .inputValidator((d) => access.extend({ config: z.string().max(800_000) }).parse(d))
+  .inputValidator((d) => access.extend({ config: z.string().max(800_000), ...customer }).parse(d))
   .handler(async ({ data }) => {
     const { authorizeController } = await import("./controller-access.server");
     const authorized = await authorizeController(data, data.password);
@@ -33,19 +35,22 @@ export const pushRemoteConfig = createServerFn({ method: "POST" })
     const { db, scopeId, row } = authorized;
     const { error } = await db.from("controller_state").update({ config: parsed as never, updated_at: new Date().toISOString() }).eq("id", scopeId);
     if (error) return { ok: false };
-    const delivered = await deliver(parsed, scopeId, row.push_url, row.push_key, row.connection_token);
+    const delivered = await deliver(parsed, scopeId, row.push_url, row.push_key, row.connection_token, data.customerId);
     return { ok: true, delivered };
   });
 
 /** Never send settings to a legacy receiver that could broadcast them to all users. */
-async function deliver(config: unknown, scopeId: string, address: string, savedKey: string, token: string): Promise<"sent" | "failed" | "off" | "private_required"> {
+async function deliver(config: unknown, scopeId: string, address: string, savedKey: string, token: string, rawCustomerId: string | undefined): Promise<"sent" | "failed" | "off" | "private_required" | "customer_required"> {
   if (!address) return "off";
+  // Without a customer ID the simulator cannot tell which account to change, so nothing is sent.
+  const customerId = normalizeCustomerId(rawCustomerId);
+  if (!customerId) return "customer_required";
   const target = receiverUrl(address);
   if (!target || !token) return "failed";
   // The project-wide credential may only go to its intended published trading app.
   const key = target.hostname === "metatraderrr.lovable.app" ? process.env["REMOTE_CONTROL_KEY"] || savedKey : savedKey;
   if (!key) return "failed";
-  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${key}`, "X-Controller-Scope": scopeId, "X-Controller-Token": token };
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${key}`, "X-Controller-Scope": scopeId, "X-Controller-Token": token, "X-Customer-Id": customerId };
   try {
     const probe = await fetch(target.href, { method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(8000) });
     if (!probe.ok || !confirmsIsolation(await probe.json(), scopeId)) return "private_required";
@@ -61,7 +66,7 @@ async function deliver(config: unknown, scopeId: string, address: string, savedK
 }
 
 export const setPushTarget = createServerFn({ method: "POST" })
-  .inputValidator((d) => access.extend({ url: z.string().max(500), key: z.string().max(200).optional() }).parse(d))
+  .inputValidator((d) => access.extend({ url: z.string().max(500), key: z.string().max(200).optional(), ...customer }).parse(d))
   .handler(async ({ data }) => {
     const { authorizeController } = await import("./controller-access.server");
     const authorized = await authorizeController(data, data.password);
@@ -71,7 +76,7 @@ export const setPushTarget = createServerFn({ method: "POST" })
     if (data.key !== undefined && data.key !== "") patch.push_key = data.key;
     const { error } = await db.from("controller_state").update(patch).eq("id", scopeId);
     if (error) return { ok: false, test: "off" as const };
-    return { ok: true, test: await deliver(row.config, scopeId, data.url, patch.push_key ?? row.push_key, row.connection_token) };
+    return { ok: true, test: await deliver(row.config, scopeId, data.url, patch.push_key ?? row.push_key, row.connection_token, data.customerId) };
   });
 
 export const changePassword = createServerFn({ method: "POST" })

@@ -5,6 +5,7 @@ import { Copy, Eye, EyeOff, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { setPushTarget } from "@/lib/sync.functions";
 import { sessionPassword, controllerCredentials, useSyncStatus, syncStatus } from "@/lib/controller-store";
+import { getCustomerId, saveCustomerId, useCustomerId } from "@/lib/customer-id";
 
 export const SIMULATOR_PROMPT = `Make this trading app private per customer and connect it to the remote controller at https://highfrequencybott.lovable.app. Preserve existing data and trading rules; do not rotate any secrets.
 
@@ -13,7 +14,8 @@ Each customer's trades, deposits, balances, positions, history, settings, tick j
 Add a private pairing form for the controller's Private account ID and Private pairing key. Authenticate the local user/device before storing that pairing; prevent pairing changes from reading another customer's data. Keep credentials server-side and bind all reads/writes to the authenticated pairing, not a client-supplied scope.
 
 Protocol version 1:
-- GET and POST /api/public/remote-config must require Authorization: Bearer <REMOTE_CONTROL_KEY>, X-Controller-Scope, and X-Controller-Token. Never expose the transport secret.
+- GET and POST /api/public/remote-config must require Authorization: Bearer <REMOTE_CONTROL_KEY>, X-Controller-Scope, X-Controller-Token, and X-Customer-Id. Never expose the transport secret.
+- X-Customer-Id names the customer account this remote controls. Apply GET/POST only to that customer's account, and only when it belongs to the verified scope; reject unknown or mismatched customer IDs with 403.
 - Verify scope/token server-side by GET https://highfrequencybott.lovable.app/api/public/simulator-config?scopeId=<encoded-scope>, with Authorization: Bearer <X-Controller-Token>. Require 200 plus ok:true, isolationVersion:1 and the exact scopeId. Reject revoked/expired/unpaired credentials and never fallback to global data.
 - GET is a read-only capability handshake; return {ok:true,isolationVersion:1,scopeId:<verified-scope>} only after isolation is implemented on every path. No trades/settings may change during GET.
 - POST receives settings plus scopeId and isolationVersion:1. Require matching body/header scope, validate the settings, then update only that verified customer's state. Return {ok:true,isolationVersion:1,scopeId:<verified-scope>} only on successful persistence.
@@ -29,6 +31,9 @@ export function SimulatorLink({ initialUrl, hasKey, scopeId, connectionToken }: 
   const [keySaved, setKeySaved] = useState(hasKey);
   const [showPairing, setShowPairing] = useState(false);
   const fn = useServerFn(setPushTarget);
+  const savedCustomerId = useCustomerId() ?? "";
+  const [customerDraft, setCustomerDraft] = useState<string | null>(null);
+  const customerValue = customerDraft ?? savedCustomerId;
   useSyncStatus();
   const copy = async (t: string, what: string) => {
     try {
@@ -53,6 +58,8 @@ export function SimulatorLink({ initialUrl, hasKey, scopeId, connectionToken }: 
         <span>
           {delivered === "sent"
             ? "Received the latest settings"
+            : delivered === "customer_required"
+              ? "Add your Customer ID before connecting"
             : delivered === "private_required"
               ? "Trading app needs private pairing before connecting"
             : delivered === "failed"
@@ -60,6 +67,22 @@ export function SimulatorLink({ initialUrl, hasKey, scopeId, connectionToken }: 
               : "Not connected yet"}
         </span>
       </div>
+
+      <label htmlFor="customer-id" className="mb-2 mt-4 block font-medium text-muted-foreground">Customer ID</label>
+      <form
+        className="flex min-w-0 gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const id = saveCustomerId(customerValue);
+          if (!id) { toast.error("Use 1–100 letters, numbers, or . _ : @ - (no spaces)."); return; }
+          setCustomerDraft(null);
+          toast.success("Customer ID saved on this device");
+        }}
+      >
+        <input id="customer-id" className="field min-w-0 font-mono text-xs" autoComplete="off" value={customerValue} onChange={(e) => setCustomerDraft(e.target.value)} aria-describedby="customer-id-help" />
+        <Button type="submit" variant="outline" className="shrink-0" disabled={customerDraft === null || customerDraft.trim() === savedCustomerId}>Save</Button>
+      </form>
+      <p id="customer-id-help" className="mt-1 text-xs text-muted-foreground">Sent to the MT5 Simulator with every update so only this customer&apos;s account changes.</p>
 
       <label htmlFor="private-account-id" className="mb-2 mt-4 block font-medium text-muted-foreground">Private account ID</label>
       <div className="flex min-w-0 gap-2">
@@ -113,7 +136,7 @@ export function SimulatorLink({ initialUrl, hasKey, scopeId, connectionToken }: 
           }
           setSaving(true);
           try {
-            const r = await fn({ data: { ...controllerCredentials(), password: sessionPassword.get(), url, key } });
+            const r = await fn({ data: { ...controllerCredentials(), password: sessionPassword.get(), url, key, customerId: getCustomerId() } });
             if (!r.ok) {
               toast.error("Could not save connection. Use the published Lovable or Vercel receiver address.");
               return;
@@ -123,6 +146,7 @@ export function SimulatorLink({ initialUrl, hasKey, scopeId, connectionToken }: 
             syncStatus.delivered = r.test;
             syncStatus.listeners.forEach((l) => l());
             if (r.test === "sent") toast.success("Connected — settings received");
+            else if (r.test === "customer_required") toast.error("Saved, but no settings were sent. Add your Customer ID first.");
             else if (r.test === "private_required") toast.error("Your trading app needs the private pairing update first. No settings were sent.");
             else if (r.test === "failed")
               toast.error("Saved, but it was refused. Check the address and key.");
