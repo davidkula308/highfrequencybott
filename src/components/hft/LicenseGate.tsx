@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { activateLicense } from "@/lib/license.functions";
+import { activateLicense, redeemHandoff } from "@/lib/license.functions";
 import { hardwareDeviceId } from "@/lib/device-id";
 import { setControllerIdentity } from "@/lib/controller-store";
 import { LicenseManager } from "./LicenseManager";
@@ -10,6 +10,7 @@ const KKEY = "hfcb.license.key";
 
 export function LicenseGate({ children }: { children: React.ReactNode }) {
   const fn = useServerFn(activateLicense);
+  const redeem = useServerFn(redeemHandoff);
   const [state, setState] = useState<"checking" | "locked" | "ok">("checking");
   const [key, setKey] = useState("");
   const [msg, setMsg] = useState("");
@@ -29,6 +30,15 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     hardwareDeviceId().then((d) => {
       setDev(d);
+      const h = new URLSearchParams(location.hash.slice(1)).get("handoff") || new URLSearchParams(location.search).get("handoff");
+      if (h) {
+        history.replaceState(null, "", location.pathname);
+        redeem({ data: { token: h, deviceId: d } }).then((r) => {
+          if (r.ok && "licenseKey" in r && r.scopeId) { setKey(r.licenseKey); localStorage.setItem(KKEY, r.licenseKey); setControllerIdentity(r.licenseKey, d, r.scopeId); setState("ok"); }
+          else { setMsg(r.message); setState("locked"); }
+        }).catch(() => { setMsg("Could not reach the license server."); setState("locked"); });
+        return;
+      }
       const k = localStorage.getItem(KKEY);
       if (k) { setKey(k); check(k, d); } else setState("locked");
     });

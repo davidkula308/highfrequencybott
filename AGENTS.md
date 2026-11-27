@@ -34,3 +34,4 @@ use the editor.
 
 - Installability is manifest-only (public/manifest.webmanifest, no service worker) so previews never cache stale builds.
 - License keys: central license server lives in src/lib/license.server.ts, exposed to other apps via /api/public/license (check + identifier-protected manage); keys are bound to a browser-generated device ID because web apps cannot read MAC addresses.
+- Controller access requires a tenantId from the central license service (`/api/public/licenses/access`, app `remote`, LICENSE_REMOTE_RELAY_KEY); rows are bound to tenant_id and every MT5 request carries X-Ecosystem-Tenant, so no request runs without a verified customer.

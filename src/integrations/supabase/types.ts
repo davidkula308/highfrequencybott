@@ -19,27 +19,33 @@ export type Database = {
           config: Json
           connection_token: string
           id: string
+          license_id: string | null
           password_hash: string
           push_key: string
           push_url: string
+          tenant_id: string | null
           updated_at: string
         }
         Insert: {
           config?: Json
           connection_token?: string
           id: string
+          license_id?: string | null
           password_hash: string
           push_key?: string
           push_url?: string
+          tenant_id?: string | null
           updated_at?: string
         }
         Update: {
           config?: Json
           connection_token?: string
           id?: string
+          license_id?: string | null
           password_hash?: string
           push_key?: string
           push_url?: string
+          tenant_id?: string | null
           updated_at?: string
         }
         Relationships: []
@@ -72,6 +78,7 @@ export type Database = {
           license_key: string
           plan: string
           status: string
+          tenant_id: string | null
         }
         Insert: {
           activated_at?: string | null
@@ -85,6 +92,7 @@ export type Database = {
           license_key: string
           plan?: string
           status?: string
+          tenant_id?: string | null
         }
         Update: {
           activated_at?: string | null
@@ -98,6 +106,7 @@ export type Database = {
           license_key?: string
           plan?: string
           status?: string
+          tenant_id?: string | null
         }
         Relationships: []
       }

@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { confirmsIsolation, receiverUrl } from "./controller-isolation";
+import { tenantHeaders } from "./tenant-guard";
 
 const access = z.object({ password: z.string().min(1).max(100), licenseKey: z.string().min(4).max(64), deviceId: z.string().min(8).max(100) });
 
@@ -31,28 +32,28 @@ export const pushRemoteConfig = createServerFn({ method: "POST" })
     try { parsed = JSON.parse(data.config); } catch { return { ok: false }; }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
     const { db, scopeId, row } = authorized;
-    const { error } = await db.from("controller_state").update({ config: parsed as never, updated_at: new Date().toISOString() }).eq("id", scopeId);
+    const { error } = await db.from("controller_state").update({ config: parsed as never, updated_at: new Date().toISOString() }).eq("id", scopeId).eq("tenant_id", authorized.tenantId);
     if (error) return { ok: false };
-    const delivered = await deliver(parsed, scopeId, row.push_url, row.push_key, row.connection_token);
+    const delivered = await deliver(parsed, authorized.tenantId, scopeId, row.push_url, row.push_key, row.connection_token);
     return { ok: true, delivered };
   });
 
 /** Never send settings to a legacy receiver that could broadcast them to all users. */
-async function deliver(config: unknown, scopeId: string, address: string, savedKey: string, token: string): Promise<"sent" | "failed" | "off" | "private_required"> {
+async function deliver(config: unknown, tenantId: string, scopeId: string, address: string, savedKey: string, token: string): Promise<"sent" | "failed" | "off" | "private_required"> {
   if (!address) return "off";
   const target = receiverUrl(address);
   if (!target || !token) return "failed";
   // The project-wide credential may only go to its intended published trading app.
   const key = target.hostname === "metatraderrr.lovable.app" ? process.env["REMOTE_CONTROL_KEY"] || savedKey : savedKey;
   if (!key) return "failed";
-  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${key}`, "X-Controller-Scope": scopeId, "X-Controller-Token": token };
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${key}`, "X-Controller-Scope": scopeId, "X-Controller-Token": token, ...tenantHeaders(tenantId) };
   try {
     const probe = await fetch(target.href, { method: "GET", headers, redirect: "error", signal: AbortSignal.timeout(8000) });
     if (!probe.ok || !confirmsIsolation(await probe.json(), scopeId)) return "private_required";
     const r = await fetch(target.href, {
       method: "POST",
       headers,
-      body: JSON.stringify({ ...(config as object), scopeId, isolationVersion: 1 }),
+      body: JSON.stringify({ ...(config as object), scopeId, tenantId, isolationVersion: 1 }),
       redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
@@ -69,9 +70,9 @@ export const setPushTarget = createServerFn({ method: "POST" })
     const { db, scopeId, row } = authorized;
     const patch: { push_url: string; push_key?: string } = { push_url: data.url };
     if (data.key !== undefined && data.key !== "") patch.push_key = data.key;
-    const { error } = await db.from("controller_state").update(patch).eq("id", scopeId);
+    const { error } = await db.from("controller_state").update(patch).eq("id", scopeId).eq("tenant_id", authorized.tenantId);
     if (error) return { ok: false, test: "off" as const };
-    return { ok: true, test: await deliver(row.config, scopeId, data.url, patch.push_key ?? row.push_key, row.connection_token) };
+    return { ok: true, test: await deliver(row.config, authorized.tenantId, scopeId, data.url, patch.push_key ?? row.push_key, row.connection_token) };
   });
 
 export const changePassword = createServerFn({ method: "POST" })
@@ -81,6 +82,6 @@ export const changePassword = createServerFn({ method: "POST" })
     const { sha } = await import("./license.server");
     const authorized = await authorizeController(data, data.password);
     if (!authorized) return { ok: false };
-    const { error } = await authorized.db.from("controller_state").update({ password_hash: await sha(data.next) }).eq("id", authorized.scopeId);
+    const { error } = await authorized.db.from("controller_state").update({ password_hash: await sha(data.next) }).eq("id", authorized.scopeId).eq("tenant_id", authorized.tenantId);
     return { ok: !error };
   });
