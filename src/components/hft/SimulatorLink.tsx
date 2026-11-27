@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { setPushTarget } from "@/lib/sync.functions";
+import { customerId } from "@/lib/customer-id";
 import { sessionPassword, useSyncStatus, syncStatus } from "@/lib/controller-store";
 
 export const SIMULATOR_PROMPT = `Reconnect this MetaTrader-style simulator to my remote controller app, "High Frequency Chess Bot". This project may already contain the receiver; inspect the current implementation first and preserve the existing simulator database, trading engine, admin controls, and positions. Do not rebuild working features or reset/migrate the database.
@@ -22,6 +23,7 @@ After changes, run the project's checks and report: whether the receiver is depl
 export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasKey: boolean }) {
   const [url, setUrl] = useState(initialUrl);
   const [key, setKey] = useState("");
+  const [cid, setCid] = useState(() => customerId.get());
   const [saving, setSaving] = useState(false);
   const [keySaved, setKeySaved] = useState(hasKey);
   const fn = useServerFn(setPushTarget);
@@ -55,6 +57,10 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
         </span>
       </div>
 
+      <label className="mb-2 mt-4 block font-medium text-muted-foreground" htmlFor="customer-id">
+        Customer ID
+      </label>
+      <input id="customer-id" className="field" maxLength={100} value={cid} onChange={(e) => setCid(e.target.value)} />
       <label
         className="mb-2 mt-4 block font-medium text-muted-foreground"
         htmlFor="simulator-receiver-url"
@@ -93,9 +99,14 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
             toast.error("Address must start with https://");
             return;
           }
+          if (!cid.trim()) {
+            toast.error("Customer ID is required");
+            return;
+          }
+          customerId.set(cid);
           setSaving(true);
           try {
-            const r = await fn({ data: { password: sessionPassword.get(), url, key } });
+            const r = await fn({ data: { password: sessionPassword.get(), customerId: cid.trim(), url, key } });
             if (!r.ok) {
               toast.error("Could not save connection");
               return;

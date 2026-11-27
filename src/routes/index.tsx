@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Controller } from "@/components/hft/Controller";
+import { CustomerIdGate } from "@/components/hft/CustomerIdGate";
 import { LicenseGate } from "@/components/hft/LicenseGate";
 
 export const Route = createFileRoute("/")({
@@ -13,5 +14,5 @@ export const Route = createFileRoute("/")({
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  component: () => <LicenseGate><Controller /></LicenseGate>,
+  component: () => <LicenseGate><CustomerIdGate><Controller /></CustomerIdGate></LicenseGate>,
 });

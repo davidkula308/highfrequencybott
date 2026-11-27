@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { pushRemoteConfig } from "./sync.functions";
+import { customerId } from "./customer-id";
 
 export type ThemeMode = "auto" | "dark" | "light";
 export type ExecMode = "buy" | "sell" | "both" | "candle" | "winlose";
@@ -75,7 +76,7 @@ function schedulePush() {
   setSync("saving");
   pushTimer = setTimeout(async () => {
     try {
-      const r = await pushRemoteConfig({ data: { password: sessionPassword.get(), config: JSON.stringify(load()) } });
+      const r = await pushRemoteConfig({ data: { password: sessionPassword.get(), customerId: customerId.get(), config: JSON.stringify(load()) } });
       if (r.ok && "delivered" in r) syncStatus.delivered = r.delivered;
       setSync(r.ok ? "saved" : "error");
     } catch { setSync("error"); }
