@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { pushRemoteConfig } from "./sync.functions";
 import { privateStorageKey, type ControllerCredentials } from "./controller-isolation";
+import { getCustomerId } from "./customer-id";
 
 export type ThemeMode = "auto" | "dark" | "light";
 export type ExecMode = "buy" | "sell" | "both" | "candle" | "winlose";
@@ -84,7 +85,7 @@ function load(): Config {
 
 export const sessionPassword = { get: () => sessionStorage.getItem(storageKey("password")) || "", set: (p: string) => sessionStorage.setItem(storageKey("password"), p) };
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
-export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off" | "private_required", listeners: new Set<() => void>() };
+export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off" | "private_required" | "customer_required", listeners: new Set<() => void>() };
 function setSync(st: typeof syncStatus.state) { syncStatus.state = st; syncStatus.listeners.forEach((l) => l()); }
 
 function schedulePush() {
@@ -96,7 +97,7 @@ function schedulePush() {
   setSync("saving");
   pushTimer = setTimeout(async () => {
     try {
-      const r = await pushRemoteConfig({ data: { ...credentials, password, config } });
+      const r = await pushRemoteConfig({ data: { ...credentials, password, config, customerId: getCustomerId() } });
       if (identity?.scopeId !== scopeId) return;
       if (r.ok && "delivered" in r) syncStatus.delivered = r.delivered;
       setSync(r.ok ? "saved" : "error");
