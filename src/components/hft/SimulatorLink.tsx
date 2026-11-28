@@ -3,6 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { setPushTarget } from "@/lib/sync.functions";
 import { sessionPassword, useSyncStatus, syncStatus } from "@/lib/controller-store";
+import { Button } from "@/components/ui/button";
 
 export const SIMULATOR_PROMPT = `Reconnect this MetaTrader-style simulator to my remote controller app, "High Frequency Chess Bot". This project may already contain the receiver; inspect the current implementation first and preserve the existing simulator database, trading engine, admin controls, and positions. Do not rebuild working features or reset/migrate the database.
 
@@ -19,7 +20,7 @@ Vercel deployment requirements:
 
 After changes, run the project's checks and report: whether the receiver is deployed, its full production URL ending in /api/public/remote-config, whether the matching key is configured (yes/no only), and whether the per-minute tick schedule is active. Test that a valid key is accepted and a missing/incorrect key gets 401 without revealing any key.`;
 
-export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasKey: boolean }) {
+export function SimulatorLink({ initialUrl, hasKey, backendKey }: { initialUrl: string; hasKey: boolean; backendKey: boolean }) {
   const [url, setUrl] = useState(initialUrl);
   const [key, setKey] = useState("");
   const [saving, setSaving] = useState(false);
@@ -68,7 +69,7 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
         value={url}
         onChange={(e) => setUrl(e.target.value.trim())}
       />
-      <label
+      {!backendKey && <><label
         className="mb-2 mt-4 block font-medium text-muted-foreground"
         htmlFor="simulator-remote-key"
       >
@@ -84,8 +85,9 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
         }
         value={key}
         onChange={(e) => setKey(e.target.value.trim())}
-      />
-      <button
+      /></>}
+      {backendKey && <p className="mt-4 text-sm text-muted-foreground">Connection key: securely managed in the backend.</p>}
+      <Button
         className="btn-primary mt-3 w-full py-3"
         disabled={saving}
         onClick={async () => {
@@ -97,24 +99,24 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
           try {
             const r = await fn({ data: { password: sessionPassword.get(), url, key } });
             if (!r.ok) {
-              toast.error("Could not save connection");
+              toast.error("error" in r ? r.error : "Could not save connection");
               return;
             }
             if (key) setKeySaved(true);
             setKey("");
             syncStatus.delivered = r.test;
             syncStatus.listeners.forEach((l) => l());
-            if (r.test === "sent") toast.success("Connected — settings received");
+            if (r.test === "sent") toast.success("Connected — MT5 accepted the key");
             else if (r.test === "failed")
               toast.error("Saved, but it was refused. Check the address and key.");
             else toast("Connection removed");
-          } finally {
+          } catch { toast.error("Connection unavailable"); } finally {
             setSaving(false);
           }
         }}
       >
         {saving ? "Testing…" : "💾 Save & Test Connection"}
-      </button>
+      </Button>
 
       <hr className="my-5 border-border" />
       <p className="text-sm text-muted-foreground">

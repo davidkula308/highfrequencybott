@@ -29,7 +29,9 @@ use the editor.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
 
-- Controller settings flow through `publishConfig` (src/lib/controller-store.ts), which pushes to the `controller_state` row via password-checked server functions; each save is also POSTed (Bearer key) to the simulator's receiver URL stored server-side in that row; `/api/public/simulator-config` remains a read-only fallback feed. One sync path keeps both apps consistent.
+- Controller settings flow through `publishConfig` and a serialized delivery queue: urgent commands bypass settings debounce, revisions reject stale saves, and success requires receiver acknowledgement; this prevents routine snapshots overwriting newer commands.
+- MT5 account/price/position readings use password-checked server functions and a non-overlapping browser poll; financial totals are submitted only as explicit account edits, never fetched state, so local calculations cannot alter MT5 totals.
+- Backend connection credentials take precedence and reject saved-key replacement while configured; receiver fetches forbid redirects and never log response bodies, preventing silent credential overrides or leakage.
 
 - Installability is manifest-only (public/manifest.webmanifest, no service worker) so previews never cache stale builds.
 - License keys: central license server lives in src/lib/license.server.ts, exposed to other apps via /api/public/license (check + identifier-protected manage); keys are bound to a browser-generated device ID because web apps cannot read MAC addresses.
