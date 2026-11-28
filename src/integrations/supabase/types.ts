@@ -50,6 +50,63 @@ export type Database = {
         }
         Relationships: []
       }
+      license_app_usage: {
+        Row: {
+          app_id: string
+          customer_id: string
+          first_used_at: string
+          last_used_at: string
+          license_id: string
+        }
+        Insert: {
+          app_id: string
+          customer_id: string
+          first_used_at?: string
+          last_used_at?: string
+          license_id: string
+        }
+        Update: {
+          app_id?: string
+          customer_id?: string
+          first_used_at?: string
+          last_used_at?: string
+          license_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "license_app_usage_customer_id_fkey"
+            columns: ["customer_id"]
+            isOneToOne: false
+            referencedRelation: "license_customers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "license_app_usage_license_id_fkey"
+            columns: ["license_id"]
+            isOneToOne: false
+            referencedRelation: "licenses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      license_customers: {
+        Row: {
+          created_at: string
+          customer_id: string
+          id: string
+        }
+        Insert: {
+          created_at?: string
+          customer_id: string
+          id?: string
+        }
+        Update: {
+          created_at?: string
+          customer_id?: string
+          id?: string
+        }
+        Relationships: []
+      }
       license_settings: {
         Row: {
           id: string
@@ -115,7 +172,16 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      activate_customer_license: {
+        Args: {
+          p_app_id: string
+          p_customer_id: string
+          p_device_id: string
+          p_key: string
+          p_record?: boolean
+        }
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never

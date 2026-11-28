@@ -11,6 +11,7 @@ import logo from "@/assets/logo.png";
 import { pickSide, isWinner, entryPrice, type Position , growthReached } from "@/lib/trade-engine";
 import { jitter, holdMs, staggerMs, scalpProfit } from "@/lib/trade-engine";
 import { LicenseManager } from "./LicenseManager";
+import { customerLicense } from "@/lib/customer-id";
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/,/g, " ");
 const APP_VERSION = "v2.9.0";
@@ -196,12 +197,13 @@ export function Controller() {
         <form className="panel w-full max-w-sm space-y-4" onSubmit={async (e) => {
           e.preventDefault(); setUnlocking(true);
           try {
-            const r = await loadFn({ data: { password: unlockPw } });
-            if (!r.ok) { toast.error("Wrong password"); return; }
+            const r = await loadFn({ data: { ...customerLicense.get(), password: unlockPw } });
+            if (!r.ok) { toast.error("Could not unlock: check password and license"); return; }
             sessionPassword.set(unlockPw);
             setPush({ url: r.pushUrl, hasKey: r.hasPushKey });
             const remote = JSON.parse(r.config || "{}") as Partial<Config>;
-            if (Object.keys(remote).length) { hydrateConfig(remote); setDraft((d) => ({ ...d, ...remote })); }
+            hydrateConfig(remote);
+            setDraft((d) => ({ ...d, ...remote }));
             setLocked(false); setUnlockPw("");
           } catch { toast.error("Could not reach the server"); } finally { setUnlocking(false); }
         }}>
@@ -420,7 +422,7 @@ export function Controller() {
         <Label>🔐 Change Controller Lock Password</Label>
         <div className="flex gap-2">
           <input type="password" className="field" placeholder="Enter new password..." value={newPw} onChange={(e) => setNewPw(e.target.value)} />
-          <button className="chip shrink-0" onClick={async () => { if (newPw.length < 4) { toast.error("At least 4 characters"); return; } const r = await changeFn({ data: { password: sessionPassword.get(), next: newPw } }); if (!r.ok) { toast.error("Could not update password"); return; } sessionPassword.set(newPw); setNewPw(""); toast.success("Password updated"); }}>Update</button>
+          <button className="chip shrink-0" onClick={async () => { if (newPw.length < 4) { toast.error("At least 4 characters"); return; } const r = await changeFn({ data: { ...customerLicense.get(), password: sessionPassword.get(), next: newPw } }); if (!r.ok) { toast.error("Could not update password"); return; } sessionPassword.set(newPw); setNewPw(""); toast.success("Password updated"); }}>Update</button>
         </div>
         
       </section>

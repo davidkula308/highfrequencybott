@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { pushRemoteConfig } from "./sync.functions";
-import { customerId } from "./customer-id";
+import { customerId, customerLicense } from "./customer-id";
+import { customerStorageKey } from "./customer-license";
 
 export type ThemeMode = "auto" | "dark" | "light";
 export type ExecMode = "buy" | "sell" | "both" | "candle" | "winlose";
@@ -47,22 +48,25 @@ export type HistoryRow = { id: string; type: "deposit" | "withdrawal" | "reset";
 export const DEFAULT_CONFIG: Config = {
   execMode: "both", outcome: "win", symbol: "XAUUSD", lot: 0.01, entryPips: 1.5, tradesPerWave: 6,
   cooldownSec: 5, holdSec: 12, startTime: "", continuity: "continuous", simTheme: "auto", ctrlTheme: "auto",
-  logoText: "exness", logoBg: "#FFDE02", logoFg: "#000000", logoImage: "", accountName: "Abdul Hakim",
-  company: "Exness Technologies Limited", login: "134683126", server: "Exness-MT5Real", email: "", phone: "",
-  balance: 2466.33, charge: 0, historyDeposit: 0, swap: 0, commission: 0, botRunning: false, growthTarget: 0, growthBase: 0, closeAllNonce: 0, version: 1,
+  logoText: "exness", logoBg: "#FFDE02", logoFg: "#000000", logoImage: "", accountName: "",
+  company: "Exness Technologies Limited", login: "", server: "Exness-MT5Real", email: "", phone: "",
+  balance: 0, charge: 0, historyDeposit: 0, swap: 0, commission: 0, botRunning: false, growthTarget: 0, growthBase: 0, closeAllNonce: 0, version: 1,
   updatedAt: new Date(0).toISOString(),
 };
 
-const KEY = "hfcb.config.v1";
-const HKEY = "hfcb.history.v1";
+const configKey = () => customerStorageKey("config", customerId.get());
+const historyKey = () => customerStorageKey("history", customerId.get());
 const listeners = new Set<() => void>();
 let current: Config | null = null;
+let currentCustomer = "";
 
 function load(): Config {
-  if (current) return current;
-  try { current = { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; }
+  const id = customerId.get();
+  if (current && currentCustomer === id) return current;
+  currentCustomer = id;
+  try { current = { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem(configKey()) || "{}") }; }
   catch { current = { ...DEFAULT_CONFIG }; }
-  return current!;
+  return current;
 }
 
 const SKEY = "hfcb.session.pw";
@@ -73,10 +77,14 @@ function setSync(st: typeof syncStatus.state) { syncStatus.state = st; syncStatu
 
 function schedulePush() {
   clearTimeout(pushTimer);
+  const credentials = customerLicense.get();
+  const password = sessionPassword.get();
+  const config = JSON.stringify(load());
   setSync("saving");
   pushTimer = setTimeout(async () => {
+    if (customerId.get() !== credentials.customerId) return;
     try {
-      const r = await pushRemoteConfig({ data: { password: sessionPassword.get(), customerId: customerId.get(), config: JSON.stringify(load()) } });
+      const r = await pushRemoteConfig({ data: { ...credentials, password, config } });
       if (r.ok && "delivered" in r) syncStatus.delivered = r.delivered;
       setSync(r.ok ? "saved" : "error");
     } catch { setSync("error"); }
@@ -85,8 +93,9 @@ function schedulePush() {
 
 /** Replace local config with the online copy (used after unlocking). */
 export function hydrateConfig(remote: Partial<Config>) {
-  current = { ...DEFAULT_CONFIG, ...load(), ...remote };
-  localStorage.setItem(KEY, JSON.stringify(current));
+  currentCustomer = customerId.get();
+  current = { ...DEFAULT_CONFIG, ...remote };
+  localStorage.setItem(configKey(), JSON.stringify(current));
   listeners.forEach((l) => l());
 }
 
@@ -94,7 +103,7 @@ export function hydrateConfig(remote: Partial<Config>) {
 export function publishConfig(patch: Partial<Config>) {
   const next = { ...load(), ...patch, version: load().version + 1, updatedAt: new Date().toISOString() };
   current = next;
-  localStorage.setItem(KEY, JSON.stringify(next));
+  localStorage.setItem(configKey(), JSON.stringify(next));
   listeners.forEach((l) => l());
   schedulePush();
   return next;
@@ -114,11 +123,11 @@ export function useConfig() {
 }
 
 export function getHistory(): HistoryRow[] {
-  try { return JSON.parse(localStorage.getItem(HKEY) || "[]"); } catch { return []; }
+  try { return JSON.parse(localStorage.getItem(historyKey()) || "[]"); } catch { return []; }
 }
 export function addHistory(r: Omit<HistoryRow, "id" | "at">) {
   const rows = [{ ...r, id: crypto.randomUUID(), at: new Date().toISOString() }, ...getHistory()];
-  localStorage.setItem(HKEY, JSON.stringify(rows.slice(0, 100)));
+  localStorage.setItem(historyKey(), JSON.stringify(rows.slice(0, 100)));
   return rows;
 }
 export function useSyncStatus() {
