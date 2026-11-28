@@ -22,6 +22,11 @@ async function scope(data: z.infer<typeof customerRequest>, create = false) {
   }
   return { db, owner, id, existing, connection };
 }
+import { confirmsIsolation, receiverUrl } from "./controller-isolation";
+import { normalizeCustomerId } from "./customer-id";
+
+const access = z.object({ password: z.string().min(1).max(100), licenseKey: z.string().min(4).max(64), deviceId: z.string().min(8).max(100) });
+const customer = { customerId: z.string().max(100).optional() };
 
 export const checkPassword = createServerFn({ method: "POST" })
   .inputValidator((d) => customerRequest.parse(d))
@@ -42,6 +47,43 @@ async function deliver(config: unknown, customerId: string, connection: { push_u
   if (!connection.push_url) return "off";
   const key = process.env["REMOTE_CONTROL_KEY"] || connection.push_key;
   if (!key) return "failed";
+  .inputValidator((d) => access.parse(d))
+  .handler(async ({ data }) => {
+    const { authorizeController } = await import("./controller-access.server");
+    const authorized = await authorizeController(data, data.password, true);
+    if (!authorized) return { ok: false as const, config: null, pushUrl: "", hasPushKey: false, scopeId: "", connectionToken: "" };
+    const { row, scopeId } = authorized;
+    return { ok: true as const, config: JSON.stringify(row.config), pushUrl: row.push_url, hasPushKey: !!row.push_key, scopeId, connectionToken: row.connection_token };
+  });
+
+export const pushRemoteConfig = createServerFn({ method: "POST" })
+  .inputValidator((d) => access.extend({ config: z.string().max(800_000), ...customer }).parse(d))
+  .handler(async ({ data }) => {
+    const { authorizeController } = await import("./controller-access.server");
+    const authorized = await authorizeController(data, data.password);
+    if (!authorized) return { ok: false };
+    let parsed: unknown;
+    try { parsed = JSON.parse(data.config); } catch { return { ok: false }; }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
+    const { db, scopeId, row } = authorized;
+    const { error } = await db.from("controller_state").update({ config: parsed as never, updated_at: new Date().toISOString() }).eq("id", scopeId);
+    if (error) return { ok: false };
+    const delivered = await deliver(parsed, scopeId, row.push_url, row.push_key, row.connection_token, data.customerId);
+    return { ok: true, delivered };
+  });
+
+/** Never send settings to a legacy receiver that could broadcast them to all users. */
+async function deliver(config: unknown, scopeId: string, address: string, savedKey: string, token: string, rawCustomerId: string | undefined): Promise<"sent" | "failed" | "off" | "private_required" | "customer_required"> {
+  if (!address) return "off";
+  // Without a customer ID the simulator cannot tell which account to change, so nothing is sent.
+  const customerId = normalizeCustomerId(rawCustomerId);
+  if (!customerId) return "customer_required";
+  const target = receiverUrl(address);
+  if (!target || !token) return "failed";
+  // The project-wide credential may only go to its intended published trading app.
+  const key = target.hostname === "metatraderrr.lovable.app" ? process.env["REMOTE_CONTROL_KEY"] || savedKey : savedKey;
+  if (!key) return "failed";
+  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${key}`, "X-Controller-Scope": scopeId, "X-Controller-Token": token, "X-Customer-Id": customerId };
   try {
     const r = await fetch(connection.push_url, {
       method: "POST",
@@ -79,6 +121,17 @@ export const setPushTarget = createServerFn({ method: "POST" })
       if (data.url !== s.connection.push_url || data.key) return { ok: false, test: "off" as const };
       return { ok: true, test: await deliver(s.existing?.config ?? {}, s.owner.customerId, s.connection) };
     } catch { return { ok: false, test: "off" as const }; }
+  .inputValidator((d) => access.extend({ url: z.string().max(500), key: z.string().max(200).optional(), ...customer }).parse(d))
+  .handler(async ({ data }) => {
+    const { authorizeController } = await import("./controller-access.server");
+    const authorized = await authorizeController(data, data.password);
+    if (!authorized || (data.url && !receiverUrl(data.url))) return { ok: false, test: "off" as const };
+    const { db, scopeId, row } = authorized;
+    const patch: { push_url: string; push_key?: string } = { push_url: data.url };
+    if (data.key !== undefined && data.key !== "") patch.push_key = data.key;
+    const { error } = await db.from("controller_state").update(patch).eq("id", scopeId);
+    if (error) return { ok: false, test: "off" as const };
+    return { ok: true, test: await deliver(row.config, scopeId, data.url, patch.push_key ?? row.push_key, row.connection_token, data.customerId) };
   });
 
 export const changePassword = createServerFn({ method: "POST" })

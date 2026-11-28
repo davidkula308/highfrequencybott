@@ -2,6 +2,8 @@ import { useEffect, useState, useCallback } from "react";
 import { pushRemoteConfig } from "./sync.functions";
 import { customerId, customerLicense } from "./customer-id";
 import { customerStorageKey } from "./customer-license";
+import { privateStorageKey, type ControllerCredentials } from "./controller-isolation";
+import { getCustomerId } from "./customer-id";
 
 export type ThemeMode = "auto" | "dark" | "light";
 export type ExecMode = "buy" | "sell" | "both" | "candle" | "winlose";
@@ -73,6 +75,7 @@ const SKEY = "hfcb.session.pw";
 export const sessionPassword = { get: () => sessionStorage.getItem(SKEY) || "", set: (p: string) => sessionStorage.setItem(SKEY, p) };
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
 export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off", listeners: new Set<() => void>() };
+export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off" | "private_required" | "customer_required", listeners: new Set<() => void>() };
 function setSync(st: typeof syncStatus.state) { syncStatus.state = st; syncStatus.listeners.forEach((l) => l()); }
 
 function schedulePush() {
@@ -85,6 +88,8 @@ function schedulePush() {
     if (customerId.get() !== credentials.customerId) return;
     try {
       const r = await pushRemoteConfig({ data: { ...credentials, password, config } });
+      const r = await pushRemoteConfig({ data: { ...credentials, password, config, customerId: getCustomerId() } });
+      if (identity?.scopeId !== scopeId) return;
       if (r.ok && "delivered" in r) syncStatus.delivered = r.delivered;
       setSync(r.ok ? "saved" : "error");
     } catch { setSync("error"); }
