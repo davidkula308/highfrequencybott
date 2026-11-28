@@ -3,7 +3,7 @@
 - [ ] Verify successful activation and customer readback: blocked by Exness license denial and MetaTrader authorization failure (401).
 - [ ] Connect owner account through verified central identity and MetaTrader owner-link; blocked until the registered subject/device is available.
 - [x] Add authoritative MetaTrader reads, partial settings writes, status/errors, and harmless integration tests.
-- [ ] Publish the MetaTrader integration after checks.
+- [x] Request publishing of the MetaTrader integration after a clean preview and 30 passing tests; deployment completion not yet confirmed.
 - [x] Replace local licensing with Exness central activation for app `remote`.
 - [x] Encrypt license credentials in a device-bound server session; remove browser key storage.
 - [x] Derive every saved configuration and Simulator call from the verified Customer ID.
