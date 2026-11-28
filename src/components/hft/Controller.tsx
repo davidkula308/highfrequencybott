@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { getLivePrice } from "@/lib/prices.functions";
 import { SYMBOLS, BROKERS } from "@/lib/symbols";
-import { useConfig, hydrateConfig, sessionPassword, useSyncStatus, syncStatus, reportConnection, type Config, type ThemeMode } from "@/lib/controller-store";
+import { useConfig, addHistory, hydrateConfig, sessionPassword, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
 import { loadRemoteConfig, changePassword } from "@/lib/sync.functions";
 import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
 import logo from "@/assets/logo.png";
-import { installationDeviceId } from "@/lib/device-id";
-import { LICENSE_MANAGER_URL } from "@/lib/license-manager-link";
-import { customerId } from "@/lib/customer-id";
+import { pickSide, isWinner, entryPrice, type Position , growthReached } from "@/lib/trade-engine";
+import { jitter, holdMs, staggerMs, scalpProfit } from "@/lib/trade-engine";
+import { LicenseManager } from "./LicenseManager";
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/,/g, " ");
 const APP_VERSION = "v2.9.0";
@@ -47,11 +47,16 @@ function ThemePicker({ value, onChange, darkSub, lightSub }: { value: ThemeMode;
 export function Controller() {
   const { cfg, update, ready } = useConfig();
   const priceFn = useServerFn(getLivePrice);
-  const sym = SYMBOLS.find((s) => s.code === cfg.symbol) ?? { code: "XAUUSD", digits: 2, pip: 0.01 };
+  const sym = SYMBOLS.find((s) => s.code === cfg.symbol) ?? SYMBOLS[0]!;
   const [live, setLive] = useState<number | null>(null);
-  const sim = cfg.prices[cfg.symbol] ?? cfg.price ?? null;
+  const [sim, setSim] = useState<number | null>(null);
+  const lastMove = useRef(0);
+  const [positions, setPositions] = useState<Position[]>([]);
+  const [stats, setStats] = useState({ opened: 0, closed: 0, pl: 0 });
+  const tradeIdx = useRef(0);
   const [locked, setLocked] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
+  const [licOpen, setLicOpen] = useState(false);
   const [push, setPush] = useState({ url: "", hasKey: false });
   const sync = useSyncStatus();
   const loadFn = useServerFn(loadRemoteConfig);
@@ -78,44 +83,108 @@ export function Controller() {
     return () => mq.removeEventListener("change", apply);
   }, [cfg.ctrlTheme]);
 
-  // Reference spot price is separate from authoritative MetaTrader prices.
+  // Real price every 10s, with tiny tick interpolation between fetches for the simulator feed
   useEffect(() => {
     let alive = true;
-    setLive(null);
+    setLive(null); setSim(null);
     const pull = async () => {
       const r = await priceFn({ data: { symbol: sym.code } });
       if (!alive) return;
-      if (r.price != null) { setLive(r.price); } else if (r.error) toast.error(r.error);
+      if (r.price != null) { setLive(r.price); setSim(r.price); } else if (r.error) toast.error(r.error);
     };
     pull();
     const id = setInterval(pull, 10000);
     return () => { alive = false; clearInterval(id); };
   }, [sym.code, priceFn]);
   useEffect(() => {
-    if (locked) return;
-    let alive = true;
-    let busy = false;
-    const id = customerId.get();
-    const isSaving = () => syncStatus.state === "saving";
-    const refreshAccount = async () => {
-      if (busy || isSaving()) return;
-      const revision = syncStatus.revision;
-      busy = true;
-      try {
-        const result = await loadFn({ data: { deviceId: installationDeviceId(), password: sessionPassword.get() } });
-        if (!alive || customerId.get() !== id || isSaving() || revision !== syncStatus.revision) return;
-        if (result.ok && result.config) hydrateConfig(JSON.parse(result.config) as Partial<Config>);
-        reportConnection(result.error);
-      } catch { if (alive) reportConnection("Could not refresh the MetaTrader account"); }
-      finally { busy = false; }
-    };
-    const timer = setInterval(refreshAccount, 2000);
-    return () => { alive = false; clearInterval(timer); };
-  }, [locked, loadFn]);
+    if (live == null) return;
+    const id = setInterval(() => {
+      setSim((p) => {
+        const base = p ?? live;
+        const drift = (live - base) * 0.3 + (Math.random() - 0.5) * sym.pip * 4;
+        lastMove.current = drift;
+        return base + drift;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [live, sym.pip]);
 
-  // MT5 alone reports authoritative account values; the remote never recalculates them.
-  const equity = cfg.equity;
-  const floating = cfg.profit;
+  const floating = useMemo(() => {
+    if (sim == null) return 0;
+    return positions.reduce((a, p) => a + (p.side === "BUY" ? sim - p.open : p.open - sim) * p.lot * sym.contract, 0);
+  }, [positions, sim, sym.contract]);
+
+  // Wave engine mirrors what the simulator will do with these settings
+  const runningRef = useRef(cfg.botRunning);
+  runningRef.current = cfg.botRunning;
+  useEffect(() => {
+    if (!cfg.botRunning || sim == null) return;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const after = (ms: number, fn: () => void) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
+    const launch = () => {
+      if (!runningRef.current) return;
+      const n = Math.max(1, cfg.tradesPerWave);
+      let pending = n, at = 0;
+      for (let i = 0; i < n; i++) {
+        at += i === 0 ? 0 : staggerMs();
+        after(at, () => {
+          if (!runningRef.current) { pending--; return; }
+          const side = pickSide(cfg.execMode, lastMove.current);
+          const win = isWinner(cfg.outcome, cfg.execMode, tradeIdx.current++);
+          const pos: Position = { id: crypto.randomUUID(), side, symbol: cfg.symbol, lot: cfg.lot, open: entryPrice(side, (simRef.current ?? sim) + jitter(sym.pip, 3), cfg.entryPips, sym.pip), openedAt: Date.now(), win };
+          posRef.current = [...posRef.current, pos];
+          setPositions((p) => [...p, pos]);
+          setStats((s) => ({ ...s, opened: s.opened + 1 }));
+          after(holdMs(cfg.holdSec), () => {
+            closeTrades([pos.id]);
+            if (--pending === 0) {
+              if (cfg.continuity === "continuous" && runningRef.current) after(Math.max(200, cfg.cooldownSec * 1000), launch);
+              else update({ botRunning: false });
+            }
+          });
+        });
+      }
+    };
+    let delay = 0;
+    if (cfg.startTime) {
+      const [h, m] = cfg.startTime.split(":").map(Number);
+      const t = new Date(); t.setHours(h ?? 0, m ?? 0, 0, 0);
+      delay = Math.max(0, t.getTime() - Date.now());
+      if (delay > 0) toast.info(`Bot armed — first wave at ${cfg.startTime}`);
+    }
+    after(delay, launch);
+    return () => timers.forEach(clearTimeout);
+  }, [cfg.botRunning]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const simRef = useRef(sim); simRef.current = sim;
+  const posRef = useRef(positions); posRef.current = positions;
+
+  const cfgRef = useRef(cfg); cfgRef.current = cfg;
+  function closeTrades(ids?: string[], forceProfit = false) {
+    const price = simRef.current;
+    if (price == null) return;
+    const closing = posRef.current.filter((p) => !ids || ids.includes(p.id));
+    let total = 0;
+    for (const p of closing) {
+      const exit = price + jitter(sym.pip, 2);
+      void exit;
+      const mag = scalpProfit(p.lot);
+      total += forceProfit || p.win ? mag : -mag;
+    }
+    setPositions((ps) => ps.filter((p) => !closing.includes(p)));
+    setStats((s) => ({ opened: s.opened, closed: s.closed + closing.length, pl: s.pl + total }));
+    if (closing.length) {
+      const c = cfgRef.current;
+      const balance = +(c.balance + total).toFixed(2);
+      if (c.botRunning && growthReached(c.growthTarget, c.growthBase, balance)) {
+        runningRef.current = false;
+        update({ balance, botRunning: false });
+        toast.success(`Target reached: +$${fmt(balance - c.growthBase)} — bot stopped`);
+      } else update({ balance });
+    }
+  }
+
+  const equity = cfg.balance + floating;
   const set = <K extends keyof Config>(k: K, v: Config[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const live1 = <K extends keyof Config>(k: K, v: Config[K]) => { update({ [k]: v } as Partial<Config>); setDraft((d) => ({ ...d, [k]: v })); };
 
@@ -127,14 +196,12 @@ export function Controller() {
         <form className="panel w-full max-w-sm space-y-4" onSubmit={async (e) => {
           e.preventDefault(); setUnlocking(true);
           try {
-            const r = await loadFn({ data: { deviceId: installationDeviceId(), password: unlockPw } });
-            if (!r.ok) { toast.error("Could not unlock: check password and license"); return; }
+            const r = await loadFn({ data: { password: unlockPw } });
+            if (!r.ok) { toast.error("Wrong password"); return; }
             sessionPassword.set(unlockPw);
             setPush({ url: r.pushUrl, hasKey: r.hasPushKey });
-            reportConnection(r.error);
             const remote = JSON.parse(r.config || "{}") as Partial<Config>;
-            hydrateConfig(remote);
-            setDraft((d) => ({ ...d, ...remote }));
+            if (Object.keys(remote).length) { hydrateConfig(remote); setDraft((d) => ({ ...d, ...remote })); }
             setLocked(false); setUnlockPw("");
           } catch { toast.error("Could not reach the server"); } finally { setUnlocking(false); }
         }}>
@@ -160,7 +227,7 @@ export function Controller() {
         </div>
         <div className="mt-4 flex flex-wrap gap-3">
           <span className={`chip ${statusTone}`}><span className="h-2.5 w-2.5 animate-pulse-dot rounded-full bg-current" />{cfg.botRunning ? "BOT RUNNING" : "BOT IDLE"}</span>
-          <button className="chip" onClick={() => live1("ctrlTheme", cfg.ctrlTheme === "auto" ? "dark" : cfg.ctrlTheme === "dark" ? "light" : "auto")}>🌗 {cfg.ctrlTheme.charAt(0).toUpperCase() + cfg.ctrlTheme.slice(1)}</button>
+          <button className="chip" onClick={() => live1("ctrlTheme", cfg.ctrlTheme === "auto" ? "dark" : cfg.ctrlTheme === "dark" ? "light" : "auto")}>🌗 {cfg.ctrlTheme[0]!.toUpperCase() + cfg.ctrlTheme.slice(1)}</button>
           <button className="chip border-primary bg-primary-soft text-primary" onClick={() => document.getElementById("ota")?.scrollIntoView({ behavior: "smooth" })}>⬇️ Pull OTA</button>
           <span className={`chip text-sm ${sync === "error" ? "border-destructive text-destructive" : "text-muted-foreground"}`}>{sync === "saving" ? "⏳ Syncing…" : sync === "error" ? "⚠️ Sync failed" : "☁️ Synced"}</span>
           <button className="chip" onClick={() => { sessionPassword.set(""); setLocked(true); }}>🔒 Lock</button>
@@ -232,14 +299,28 @@ export function Controller() {
         <div className="mt-4 grid grid-cols-3 gap-2">
           <button className="btn-primary py-3" disabled={cfg.botRunning} onClick={() => { update({ botRunning: true, growthBase: cfg.balance }); toast.success(cfg.growthTarget > 0 ? `HFT Bot started — target +$${fmt(cfg.growthTarget)}` : "HFT Bot started"); }}>▶ Start HFT Bot</button>
           <button className="btn-dark py-3" onClick={() => { update({ botRunning: false }); toast("Bot stopped"); }}>⏹ Stop Bot</button>
-          <button className="btn-success py-3" onClick={() => { update({ closeAllNonce: cfg.closeAllNonce + 1 }); toast.success("Close-all command queued for MT5"); }}>💰 Close All Profit</button>
+          <button className="btn-success py-3" onClick={() => { closeTrades(undefined, true); update({ closeAllNonce: cfg.closeAllNonce + 1 }); toast.success("All positions closed in profit"); }}>💰 Close All Profit</button>
         </div>
 
-        <h3 className="mt-4 font-bold">Open Positions ({cfg.positions.length})</h3>
-        <div className="divide-y divide-border text-sm">
-          {cfg.positions.map((position, index) => <div key={position.ticket ?? position.id ?? index} className="flex flex-wrap justify-between gap-2 py-2"><span>{position.symbol} · {position.type ?? position.side} · {position.volume ?? position.lot}</span><span className="font-mono">${fmt(position.profit ?? 0)}</span></div>)}
-          {!cfg.positions.length && <p className="py-2 text-muted-foreground">{syncStatus.error ? "Account unavailable" : "No open positions"}</p>}
+        <div className="mt-4 flex items-start justify-between gap-2">
+          <h3 className="text-xl font-bold">Live Positions ({positions.length})</h3>
+          <div className="text-right text-sm text-muted-foreground">Opened: {stats.opened} · Closed: {stats.closed} · P/L: {stats.pl >= 0 ? "+" : "-"}${fmt(Math.abs(stats.pl))}</div>
         </div>
+        {positions.length === 0 ? (
+          <p className="py-6 text-center text-muted-foreground">No open positions. Tap "Start HFT Bot" to launch a wave.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-border rounded-xl border border-border">
+            {positions.map((p) => {
+              const pl = sim == null ? 0 : (p.side === "BUY" ? sim - p.open : p.open - sim) * p.lot * sym.contract;
+              return (
+                <li key={p.id} className="flex items-center justify-between px-3 py-2 font-mono text-sm">
+                  <span><b className={p.side === "BUY" ? "text-primary" : "text-destructive"}>{p.side.toLowerCase()} {p.lot}</b> {p.symbol} @ {fmt(p.open, sym.digits)}</span>
+                  <span className={pl >= 0 ? "text-primary" : "text-destructive"}>{fmt(pl)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </section>
 
       {/* Account */}
@@ -250,8 +331,6 @@ export function Controller() {
           <Stat label="Equity" value={fmt(equity)} />
           <Stat label="Floating P/L" value={fmt(floating)} tone="primary" />
           <Stat label="Free Margin" value={fmt(equity)} />
-          <Stat label="Deposits" value={fmt(cfg.deposit)} />
-          <Stat label="Withdrawals" value={fmt(cfg.withdrawal)} />
         </div>
         <Label>🎨 Theme (All Pages)</Label>
         <ThemePicker value={cfg.simTheme} onChange={(t) => live1("simTheme", t)} darkSub="Black MT5 UI" lightSub="White MT5 UI" />
@@ -260,7 +339,7 @@ export function Controller() {
 
         <Label>💵 Deposit, Withdrawal & Reset to $0.00 (MT5 History)</Label>
         <div className="space-y-2 rounded-xl border border-border p-3">
-          <button className="w-full rounded-xl border border-destructive bg-destructive-soft py-2 font-bold text-destructive" onClick={() => { if (confirm("Send an account reset command to MT5?")) { update({ accountCommand: "reset", accountCommandAmount: 0, accountCommandNote: "Reset", accountCommandNonce: cfg.accountCommandNonce + 1 }); toast("Reset command queued for MT5"); } }}>⟲ Reset Account Size to $0.00</button>
+          <button className="w-full rounded-xl border border-destructive bg-destructive-soft py-2 font-bold text-destructive" onClick={() => { if (confirm("Reset account balance to $0.00?")) { update({ balance: 0 }); setDraft((d) => ({ ...d, balance: 0 })); addHistory({ type: "reset", amount: 0, note: "Reset" }); toast("Account reset to $0.00"); } }}>⟲ Reset Account Size to $0.00</button>
           <div className="grid grid-cols-2 gap-2">
             <input className="field" inputMode="decimal" placeholder="Amount (e.g. 97.5)" value={amount} onChange={(e) => setAmount(e.target.value)} />
             <input className="field" placeholder="Deposit-USDT(SOL)" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -270,9 +349,12 @@ export function Controller() {
               <button key={t} className={`${t === "deposit" ? "btn-primary" : "btn-danger"} py-3`} onClick={() => {
                 const a = parseFloat(amount);
                 if (!(a > 0)) { toast.error("Enter a valid amount"); return; }
-                update({ accountCommand: t, accountCommandAmount: a, accountCommandNote: note, accountCommandNonce: cfg.accountCommandNonce + 1 });
-                setAmount("");
-                toast.success(`${t === "deposit" ? "Deposit" : "Withdrawal"} command queued for MT5`);
+                if (t === "withdrawal" && a > cfg.balance) { toast.error("Not enough balance"); return; }
+                const bal = +(cfg.balance + (t === "deposit" ? a : -a)).toFixed(2);
+                update({ balance: bal, ...(t === "deposit" ? { historyDeposit: +(cfg.historyDeposit + a).toFixed(2) } : {}) });
+                setDraft((d) => ({ ...d, balance: bal }));
+                addHistory({ type: t, amount: a, note }); setAmount("");
+                toast.success(`${t === "deposit" ? "Deposited" : "Withdrew"} $${fmt(a)}`);
               }}>{t === "deposit" ? "➕ Deposit" : "➖ Withdrawal"}</button>
             ))}
           </div>
@@ -318,8 +400,7 @@ export function Controller() {
           <input className="field" placeholder="Phone" value={draft.phone} onChange={(e) => set("phone", e.target.value)} />
         </div>
         <Label>Balance (USD)</Label>
-        <input className="field" type="number" step="0.01" value={draft.balance} readOnly aria-describedby="balance-source" />
-        <p id="balance-source" className="mt-1 text-xs text-muted-foreground">Reported by MT5; not editable here.</p>
+        <input className="field" type="number" step="0.01" value={draft.balance} onChange={(e) => set("balance", +e.target.value)} />
         <Label>Charge (Initial+Deposit)</Label>
         <input className="field" type="number" value={draft.charge} onChange={(e) => set("charge", +e.target.value)} />
         <Label>History Deposit Row</Label>
@@ -330,8 +411,8 @@ export function Controller() {
           <input className="field" type="number" value={draft.commission} onChange={(e) => set("commission", +e.target.value)} />
         </div>
         <button className="btn-primary mt-4 w-full py-3" onClick={() => {
-          const { accountName, company, login, server, email, phone, charge, historyDeposit, swap, commission, logoText, logoBg, logoFg, logoImage } = draft;
-          update({ accountName, company, login, server, email, phone, charge, historyDeposit, swap, commission, logoText, logoBg, logoFg, logoImage });
+          const { accountName, company, login, server, email, phone, balance, charge, historyDeposit, swap, commission, logoText, logoBg, logoFg, logoImage } = draft;
+          update({ accountName, company, login, server, email, phone, balance, charge, historyDeposit, swap, commission, logoText, logoBg, logoFg, logoImage });
           toast.success("Changes saved");
         }}>💾 Save Changes</button>
 
@@ -339,14 +420,15 @@ export function Controller() {
         <Label>🔐 Change Controller Lock Password</Label>
         <div className="flex gap-2">
           <input type="password" className="field" placeholder="Enter new password..." value={newPw} onChange={(e) => setNewPw(e.target.value)} />
-          <button className="chip shrink-0" onClick={async () => { if (newPw.length < 4) { toast.error("At least 4 characters"); return; } const r = await changeFn({ data: { deviceId: installationDeviceId(), password: sessionPassword.get(), next: newPw } }); if (!r.ok) { toast.error("Could not update password"); return; } sessionPassword.set(newPw); setNewPw(""); toast.success("Password updated"); }}>Update</button>
+          <button className="chip shrink-0" onClick={async () => { if (newPw.length < 4) { toast.error("At least 4 characters"); return; } const r = await changeFn({ data: { password: sessionPassword.get(), next: newPw } }); if (!r.ok) { toast.error("Could not update password"); return; } sessionPassword.set(newPw); setNewPw(""); toast.success("Password updated"); }}>Update</button>
         </div>
         
       </section>
 
       <section className="panel">
-        <a href={LICENSE_MANAGER_URL} target="_blank" rel="noreferrer" className="btn-primary block w-full py-3 text-center">🛡️ License Management in Exness</a>
+        <button className="btn-primary w-full py-3" onClick={() => setLicOpen(true)}>🛡️ License Management</button>
       </section>
+      {licOpen && <LicenseManager onClose={() => setLicOpen(false)} />}
 
       <SimulatorLink initialUrl={push.url} hasKey={push.hasKey} />
 
@@ -361,7 +443,7 @@ export function Controller() {
         <button className="btn-primary mt-4 w-full py-3 text-lg" disabled={checking} onClick={async () => {
           setChecking(true);
           const r = await priceFn({ data: { symbol: sym.code } });
-          if (r.price != null) { setLive(r.price); }
+          if (r.price != null) { setLive(r.price); setSim(r.price); }
           setChecking(false);
           toast.success(`You're on the latest version (${APP_VERSION}). Prices refreshed.`);
         }}>{checking ? "Checking…" : "⬇️ CHECK & PULL OTA UPDATES"}</button>

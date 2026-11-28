@@ -17,93 +17,27 @@ export type Database = {
       controller_state: {
         Row: {
           config: Json
-          connection_token: string
           id: string
-          license_id: string | null
           password_hash: string
           push_key: string
           push_url: string
-          tenant_id: string | null
           updated_at: string
         }
         Insert: {
           config?: Json
-          connection_token?: string
           id: string
-          license_id?: string | null
           password_hash: string
           push_key?: string
           push_url?: string
-          tenant_id?: string | null
           updated_at?: string
         }
         Update: {
           config?: Json
-          connection_token?: string
           id?: string
-          license_id?: string | null
           password_hash?: string
           push_key?: string
           push_url?: string
-          tenant_id?: string | null
           updated_at?: string
-        }
-        Relationships: []
-      }
-      license_app_usage: {
-        Row: {
-          app_id: string
-          customer_id: string
-          first_used_at: string
-          last_used_at: string
-          license_id: string
-        }
-        Insert: {
-          app_id: string
-          customer_id: string
-          first_used_at?: string
-          last_used_at?: string
-          license_id: string
-        }
-        Update: {
-          app_id?: string
-          customer_id?: string
-          first_used_at?: string
-          last_used_at?: string
-          license_id?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "license_app_usage_customer_id_fkey"
-            columns: ["customer_id"]
-            isOneToOne: false
-            referencedRelation: "license_customers"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "license_app_usage_license_id_fkey"
-            columns: ["license_id"]
-            isOneToOne: false
-            referencedRelation: "licenses"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      license_customers: {
-        Row: {
-          created_at: string
-          customer_id: string
-          id: string
-        }
-        Insert: {
-          created_at?: string
-          customer_id: string
-          id?: string
-        }
-        Update: {
-          created_at?: string
-          customer_id?: string
-          id?: string
         }
         Relationships: []
       }
@@ -135,7 +69,6 @@ export type Database = {
           license_key: string
           plan: string
           status: string
-          tenant_id: string | null
         }
         Insert: {
           activated_at?: string | null
@@ -149,7 +82,6 @@ export type Database = {
           license_key: string
           plan?: string
           status?: string
-          tenant_id?: string | null
         }
         Update: {
           activated_at?: string | null
@@ -163,7 +95,6 @@ export type Database = {
           license_key?: string
           plan?: string
           status?: string
-          tenant_id?: string | null
         }
         Relationships: []
       }
@@ -172,16 +103,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      activate_customer_license: {
-        Args: {
-          p_app_id: string
-          p_customer_id: string
-          p_device_id: string
-          p_key: string
-          p_record?: boolean
-        }
-        Returns: Json
-      }
+      [_ in never]: never
     }
     Enums: {
       [_ in never]: never

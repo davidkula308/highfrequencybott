@@ -1,88 +1,131 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { ExternalLink } from "lucide-react";
 import { setPushTarget } from "@/lib/sync.functions";
-import { clearLicenseSession, restoreLicense } from "@/lib/license.functions";
-import { customerId, purgeLegacyLicenseCredentials } from "@/lib/customer-id";
-import { installationDeviceId } from "@/lib/device-id";
-import { CONNECTED_APPS } from "@/lib/customer-license";
-import { sessionPassword, useSyncStatus, syncStatus, reportConnection, hydrateConfig, type Config } from "@/lib/controller-store";
-import { Button } from "@/components/ui/button";
-import { LICENSE_MANAGER_URL } from "@/lib/license-manager-link";
+import { sessionPassword, useSyncStatus, syncStatus } from "@/lib/controller-store";
 
-export const SIMULATOR_PROMPT = `Connect this app to Exness’s central licensing and Customer ID system. Use the same server-held LICENSE_HUB_LINK_KEY saved in Exness; never expose it to browser code. Central endpoint: POST https://exnessbroker.lovable.app/api/public/licenses with Authorization: Bearer <LICENSE_HUB_LINK_KEY>. Use action:"activate" once, then action:"check" on later requests, with key, customerId, device (persistent installation UUID), and this app's assigned app identifier. Require key and Customer ID together, show returned usage messages, and fail closed on invalid, mismatched, suspended, revoked, expired or unavailable verification. License management: https://exnessbroker.lovable.app/licenses.
+export const SIMULATOR_PROMPT = `Reconnect this MetaTrader-style simulator to my remote controller app, "High Frequency Chess Bot". This project may already contain the receiver; inspect the current implementation first and preserve the existing simulator database, trading engine, admin controls, and positions. Do not rebuild working features or reset/migrate the database.
 
-SECURITY: Store license credentials only in an encrypted, device-bound server session. Derive Customer ID from that verified session on every account read, setting change and trading command. Never accept a browser-supplied Customer ID as authorization and never fall back to shared/global account state. Keep each customer's balances, positions, history, settings and commands isolated.
+Controller-to-simulator contract:
+- The controller sends HTTPS POST requests to /api/public/remote-config.
+- Keep REMOTE_CONTROL_KEY server-only. Require Authorization: Bearer <REMOTE_CONTROL_KEY>; return 401 when missing or incorrect. Validate the JSON settings, apply them to the existing shared simulator state, and return 200 with {"ok":true} when accepted. Never expose, print, or commit the secret.
+- Preserve live application of remote settings and the simulator's own admin controls; the newest valid update wins.
+- Keep compatibility with these settings: botRunning, closeAllNonce, execMode (buy | sell | both | candle | winlose), outcome (win | winlose), symbol, lot, entryPips, tradesPerWave, cooldownSec, holdSec, startTime, continuity (single | continuous), simTheme (auto | dark | light), logoText, logoBg, logoFg, logoImage, accountName, company, login, server, email, phone, balance, charge, historyDeposit, swap, commission, version, updatedAt. Ignore unknown fields and reject invalid values.
 
-MetaTrader is published at https://metatradder.lovable.app. Use the same server-only METATRADER_LINK_KEY through secure secret forms in all four apps; never rotate the existing secrets. For a registered main owner, first POST /api/public/owner-link with reviewed:true, the central subject and registered deviceId; persist the returned tenantId and reject conflicting mappings. Owner requests require X-Customer-ID: OWNER-MAIN, X-Account-ID: 00000000-0000-4000-8000-000000000001, and X-Ecosystem-Tenant: the verified tenantId. Never promote an ordinary customer to the owner account. Preserve central customer/device verification and customer scope on ordinary customer requests. GET /api/public/remote-config reads authoritative account state; POST writes only changed controls, never cached balance/equity/profit/funding totals. Send {} only for a connection test.
+Vercel deployment requirements:
+- Ensure the production deployment has the same REMOTE_CONTROL_KEY value as the controller's saved key. If it is unavailable, ask me to set it securely; do not silently generate a different key. If rotation is necessary, tell me to update both apps.
+- Keep /api/public/tick protected. Configure a Vercel Cron job to call it every minute, adapting the existing handler to Vercel's scheduled GET request and CRON_SECRET authorization while retaining any needed POST compatibility. Never make the tick endpoint unauthenticated.
+- Keep secrets out of browser code, logs, and responses.
 
-MT5 is the only source of truth for balance, equity, profit, positions and history. The remote sends commands, not locally calculated balances. Handle accountCommand/accountCommandAmount/accountCommandNote/accountCommandNonce for deposit, withdrawal and reset commands, and return or expose authoritative account updates for the same verified Customer ID. Apply botRunning, closeAllNonce and growthTarget only to that customer's engine. Do not execute real trading commands in tests. Test two customers and prove A cannot read or change B. Publish after verification.`;
+After changes, run the project's checks and report: whether the receiver is deployed, its full production URL ending in /api/public/remote-config, whether the matching key is configured (yes/no only), and whether the per-minute tick schedule is active. Test that a valid key is accepted and a missing/incorrect key gets 401 without revealing any key.`;
 
 export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasKey: boolean }) {
-  const [cid, setCid] = useState("");
-  const [apps, setApps] = useState<string[]>([]);
-  const [message, setMessage] = useState("");
+  const [url, setUrl] = useState(initialUrl);
+  const [key, setKey] = useState("");
   const [saving, setSaving] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [usageLoaded, setUsageLoaded] = useState(false);
-  const testFn = useServerFn(setPushTarget);
-  const restoreFn = useServerFn(restoreLicense);
-  const clearFn = useServerFn(clearLicenseSession);
+  const [keySaved, setKeySaved] = useState(hasKey);
+  const fn = useServerFn(setPushTarget);
   useSyncStatus();
-
-  async function refresh() {
-    setChecking(true);
+  const copy = async (t: string, what: string) => {
     try {
-      const r = await restoreFn({ data: { deviceId: installationDeviceId() } });
-      if (!r.ok) { toast.error(r.message); return; }
-      customerId.set(r.customerId);
-      setCid(r.customerId); setApps(r.apps); setMessage(r.message); setUsageLoaded(true);
-    } catch { toast.error("Could not check linked apps"); }
-    finally { setChecking(false); }
-  }
-  useEffect(() => { setCid(customerId.get()); void refresh(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  async function changeActivation() {
-    if (!confirm("Return to activation to enter another admin-issued license and Customer ID?")) return;
-    await clearFn();
-    customerId.clear(); purgeLegacyLicenseCredentials(); sessionPassword.set(""); window.location.reload();
-  }
-
+      await navigator.clipboard.writeText(t);
+      toast.success(`${what} copied`);
+    } catch {
+      toast.error("Copy failed");
+    }
+  };
   const delivered = syncStatus.delivered;
   return (
     <section className="panel">
-      <h2 className="text-2xl font-bold">Connection</h2>
-      {syncStatus.error && <p role="alert" className="mt-3 break-words text-sm text-destructive">{syncStatus.error}</p>}
-      {syncStatus.lastReadAt && <p className="mt-2 text-sm text-muted-foreground">Last account update: {new Date(syncStatus.lastReadAt).toLocaleTimeString()}</p>}
+      <h2 className="text-2xl font-bold">🔗 Connection</h2>
+      <p className="mt-1 text-muted-foreground">
+        Every change you make here is sent straight to your trading app.
+      </p>
+
       <div className="mt-3 flex items-center gap-2 text-sm">
-        <span className={`h-2.5 w-2.5 rounded-full ${delivered === "sent" ? "bg-success" : delivered === "failed" ? "bg-destructive" : "bg-muted-foreground"}`} />
-        <span>{delivered === "sent" ? "Connected to MetaTrader" : delivered === "failed" ? "Connection failed" : "Not connected yet"}</span>
+        <span
+          className={`h-2.5 w-2.5 rounded-full ${delivered === "sent" ? "bg-success" : delivered === "failed" ? "bg-destructive" : "bg-muted-foreground"}`}
+        />
+        <span>
+          {delivered === "sent"
+            ? "Received the latest settings"
+            : delivered === "failed"
+              ? "Did not accept the last change"
+              : "Not connected yet"}
+        </span>
       </div>
-      <label className="mb-2 mt-4 block font-medium text-muted-foreground" htmlFor="customer-id">Verified Customer ID</label>
-      <input id="customer-id" className="field font-mono" value={cid} readOnly />
-      <Button className="mt-2" variant="outline" onClick={changeActivation}>Change Activation</Button>
-      <div className="mt-4 flex items-center justify-between gap-2"><h3 className="font-bold">Linked apps</h3><Button variant="outline" disabled={checking} onClick={refresh}>{checking ? "Checking…" : "Refresh"}</Button></div>
-      {message && <p className="mt-2 text-sm text-muted-foreground">{message}</p>}
-      {usageLoaded && <ul className="mt-2 divide-y divide-border text-sm">{CONNECTED_APPS.map((app) => <li key={app.id} className="flex justify-between gap-3 py-2"><span>{app.name}</span><span className={apps.includes(app.id) ? "text-success" : "text-muted-foreground"}>{apps.includes(app.id) ? "Used" : "Not used yet"}</span></li>)}</ul>}
-      {usageLoaded && apps.length < CONNECTED_APPS.length && <p className="mt-2 text-sm text-muted-foreground">Use this same Customer ID in your remaining apps.</p>}
-      <label className="mb-2 mt-4 block font-medium text-muted-foreground" htmlFor="receiver-address">Production receiver address</label>
-      <input id="receiver-address" className="field" value={initialUrl} readOnly />
-      <div className="mt-2 text-sm text-muted-foreground">MetaTrader link key: {hasKey ? "Saved securely" : "Not configured"}</div>
-      <Button className="mt-3 w-full" disabled={saving || !initialUrl} onClick={async () => {
-        setSaving(true);
-        try {
-          const r = await testFn({ data: { deviceId: installationDeviceId(), password: sessionPassword.get(), url: initialUrl } });
-          reportConnection(r.error);
-          if (!r.ok) { toast.error(r.error); return; }
-          if (r.config) hydrateConfig(JSON.parse(r.config) as Partial<Config>);
-          if (r.test === "sent") toast.success("Connected — settings received");
-          else toast.error("Connection refused. Admin must check the receiver.");
-        } catch { reportConnection("Could not reach MetaTrader"); toast.error("Could not reach the trading app"); }
-        finally { setSaving(false); }
-      }}>{saving ? "Testing…" : "Test Connection"}</Button>
-      <a href={LICENSE_MANAGER_URL} target="_blank" rel="noreferrer" className="btn-dark mt-3 flex w-full items-center justify-center gap-2 py-3">License Management in Exness <ExternalLink className="h-4 w-4" /></a>
-      <Button variant="outline" className="mt-3 w-full" onClick={async () => { try { await navigator.clipboard.writeText(SIMULATOR_PROMPT); toast.success("Setup message copied"); } catch { toast.error("Copy failed"); } }}>Copy setup message</Button>
+
+      <label
+        className="mb-2 mt-4 block font-medium text-muted-foreground"
+        htmlFor="simulator-receiver-url"
+      >
+        Production receiver address
+      </label>
+      <input
+        id="simulator-receiver-url"
+        className="field"
+        placeholder="https://your-simulator-host/api/public/remote-config"
+        value={url}
+        onChange={(e) => setUrl(e.target.value.trim())}
+      />
+      <label
+        className="mb-2 mt-4 block font-medium text-muted-foreground"
+        htmlFor="simulator-remote-key"
+      >
+        Remote control key
+      </label>
+      <input
+        id="simulator-remote-key"
+        className="field"
+        type="password"
+        autoComplete="new-password"
+        placeholder={
+          keySaved ? "•••••••• (saved — type to replace)" : "Paste the key from your trading app"
+        }
+        value={key}
+        onChange={(e) => setKey(e.target.value.trim())}
+      />
+      <button
+        className="btn-primary mt-3 w-full py-3"
+        disabled={saving}
+        onClick={async () => {
+          if (url && !url.startsWith("https://")) {
+            toast.error("Address must start with https://");
+            return;
+          }
+          setSaving(true);
+          try {
+            const r = await fn({ data: { password: sessionPassword.get(), url, key } });
+            if (!r.ok) {
+              toast.error("Could not save connection");
+              return;
+            }
+            if (key) setKeySaved(true);
+            setKey("");
+            syncStatus.delivered = r.test;
+            syncStatus.listeners.forEach((l) => l());
+            if (r.test === "sent") toast.success("Connected — settings received");
+            else if (r.test === "failed")
+              toast.error("Saved, but it was refused. Check the address and key.");
+            else toast("Connection removed");
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        {saving ? "Testing…" : "💾 Save & Test Connection"}
+      </button>
+
+      <hr className="my-5 border-border" />
+      <p className="text-sm text-muted-foreground">
+        Paste this verification and setup message into the trading app project&apos;s chat:
+      </p>
+      <button
+        className="chip mt-2 w-full justify-center"
+        onClick={() => copy(SIMULATOR_PROMPT, "Setup message")}
+      >
+        📋 Copy setup message
+      </button>
     </section>
   );
 }

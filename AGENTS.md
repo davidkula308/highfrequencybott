@@ -29,8 +29,7 @@ use the editor.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
 
-- Controller controls flow through partial `publishConfig` patches and password/license-checked server functions to the fixed MetaTrader endpoint; read back authoritative account snapshots after every write and during polling, never POST cached balances or funding totals. This prevents stale remote state overwriting the trading account.
-- MetaTrader owner access requires the verified OWNER-MAIN license session, registered central subject/device and a persisted owner-link tenant; never promote an ordinary customer to the owner account. Server-only transport and separate customer scopes preserve isolation.
+- Controller settings flow through `publishConfig` (src/lib/controller-store.ts), which pushes to the `controller_state` row via password-checked server functions; each save is also POSTed (Bearer key) to the simulator's receiver URL stored server-side in that row; `/api/public/simulator-config` remains a read-only fallback feed. One sync path keeps both apps consistent.
 
 - Installability is manifest-only (public/manifest.webmanifest, no service worker) so previews never cache stale builds.
-- Licensing is centralized in Exness at https://exnessbroker.lovable.app/api/public/licenses using server-only LICENSE_HUB_LINK_KEY; this app activates as app "remote" with a persistent installation UUID. Raw license credentials live only in an encrypted, device-bound HttpOnly session and are rechecked on every protected action. License management links to Exness; never ship the hub key or manager identifier to the browser.
+- License keys: central license server lives in src/lib/license.server.ts, exposed to other apps via /api/public/license (check + identifier-protected manage); keys are bound to a browser-generated device ID because web apps cannot read MAC addresses.
