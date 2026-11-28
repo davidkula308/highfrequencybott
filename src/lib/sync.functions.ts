@@ -1,8 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
+import type { Json } from "@/integrations/supabase/types";
 import { customerRowId, deviceSchema } from "./customer-license";
 import { normalizeCustomerId } from "./customer-id";
+import { METATRADER_BASE_URL, OWNER_CUSTOMER_ID, ownerIdentitySchema, ownerMappingSchema, remoteSettingsSchema } from "./metatrader-contract";
 
 const customerRequest = deviceSchema.extend({ password: z.string().min(1).max(100) });
 type CustomerRequest = z.infer<typeof customerRequest>;
@@ -12,7 +14,7 @@ async function scope(data: CustomerRequest, hubKey: string, sessionSecret: strin
   const { authorizeCustomer, sha } = await import("./license.server");
   const owner = await authorizeCustomer(data.deviceId, hubKey, sessionSecret);
   const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");
-  const { data: connection, error: connectionError } = await db.from("controller_state").select("password_hash, push_url, push_key, connection_token").eq("id", "default").single();
+  const { data: connection, error: connectionError } = await db.from("controller_state").select("password_hash, push_url, push_key, connection_token, config").eq("id", "default").single();
   if (connectionError || !connection) throw new Error("Connection settings unavailable");
   const id = customerRowId(owner.customerId);
   let { data: existing, error } = await db.from("controller_state").select("config, password_hash, updated_at, connection_token").eq("id", id).maybeSingle();
@@ -78,14 +80,55 @@ export const checkPassword = createServerFn({ method: "POST" })
     catch { return { ok: false }; }
   });
 
+function connectionError(error: unknown) {
+  return error instanceof Error ? error.message : "Could not reach MetaTrader";
+}
+
+async function remoteScope(s: Awaited<ReturnType<typeof scope>>, linkKey: string) {
+  const base = { customerId: s.owner.customerId, scopeId: s.id, scopeToken: s.existing?.connection_token ?? "" };
+  if (base.customerId !== OWNER_CUSTOMER_ID) return base;
+  const config = s.existing?.config && typeof s.existing.config === "object" && !Array.isArray(s.existing.config) ? s.existing.config as Record<string, unknown> : {};
+  const shared = s.connection.config && typeof s.connection.config === "object" && !Array.isArray(s.connection.config) ? s.connection.config as Record<string, unknown> : {};
+  const identity = ownerIdentitySchema.safeParse(s.owner.result.subject ? { subject: s.owner.result.subject, deviceId: s.owner.credentials.deviceId } : shared["metatraderOwnerIdentity"]);
+  if (!identity.success) throw new Error("The registered central owner subject and installation ID are not configured");
+  if (identity.data.deviceId !== s.owner.credentials.deviceId) throw new Error("This installation is not the registered main owner");
+  const mapping = ownerMappingSchema.safeParse(config["metatraderOwnerLink"]);
+  if (mapping.success) {
+    if (mapping.data.subject !== identity.data.subject || mapping.data.deviceId !== identity.data.deviceId) throw new Error("Owner mapping conflicts with the registered installation");
+    return { ...base, tenantId: mapping.data.tenantId };
+  }
+  const { linkOwner } = await import("./metatrader.server");
+  const linked = await linkOwner(identity.data, linkKey);
+  const { error } = await s.db.from("controller_state").update({ config: { ...config, metatraderOwnerLink: linked } }).eq("id", s.id);
+  if (error) throw new Error("Could not save the verified MetaTrader owner mapping");
+  if (s.existing) s.existing.config = { ...config, metatraderOwnerLink: linked };
+  return { ...base, tenantId: linked.tenantId };
+}
+
+async function saveSnapshot(s: Awaited<ReturnType<typeof scope>>, snapshot: Record<string, unknown>) {
+  const config = s.existing?.config && typeof s.existing.config === "object" && !Array.isArray(s.existing.config) ? s.existing.config as Record<string, unknown> : {};
+  const safeConfig = JSON.parse(JSON.stringify({ ...remoteSettingsSchema.parse(snapshot), customerId: s.owner.customerId, ...(config["metatraderOwnerLink"] ? { metatraderOwnerLink: config["metatraderOwnerLink"] } : {}) })) as Json;
+  const { error } = await s.db.from("controller_state").update({ config: safeConfig, updated_at: new Date().toISOString() }).eq("id", s.id);
+  if (error) throw new Error("Could not save the latest MetaTrader response");
+}
+
 export const loadRemoteConfig = createServerFn({ method: "POST" })
   .inputValidator((d) => customerRequest.parse(d))
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "no-store");
+    const key = process.env["METATRADER_LINK_KEY"] ?? "";
     try {
       const s = await scope(data, process.env["LICENSE_HUB_LINK_KEY"] ?? "", process.env["LICENSE_SESSION_SECRET"] ?? "", true);
-      return { ok: true, config: JSON.stringify(s.existing?.config ?? {}), pushUrl: s.connection.push_url, hasPushKey: Boolean(process.env["REMOTE_CONTROL_KEY"] || s.connection.push_key) };
-    } catch { return { ok: false, config: null, pushUrl: "", hasPushKey: false }; }
+      try {
+        const target = await remoteScope(s, key);
+        const { readAccount } = await import("./metatrader.server");
+        const snapshot = await readAccount(target, key);
+        await saveSnapshot(s, snapshot);
+        return { ok: true, config: JSON.stringify(snapshot), pushUrl: `${METATRADER_BASE_URL}/api/public/remote-config`, hasPushKey: Boolean(key), error: "" };
+      } catch (error) {
+        return { ok: true, config: null, pushUrl: `${METATRADER_BASE_URL}/api/public/remote-config`, hasPushKey: Boolean(key), error: connectionError(error) };
+      }
+    } catch { return { ok: false, config: null, pushUrl: "", hasPushKey: false, error: "Check your controller password and license" }; }
   });
 
 export const pushRemoteConfig = createServerFn({ method: "POST" })
@@ -94,28 +137,34 @@ export const pushRemoteConfig = createServerFn({ method: "POST" })
     setResponseHeader("Cache-Control", "no-store");
     try {
       const s = await scope(data, process.env["LICENSE_HUB_LINK_KEY"] ?? "", process.env["LICENSE_SESSION_SECRET"] ?? "");
-      if (!s.existing) return { ok: false };
-      const parsed: unknown = JSON.parse(data.config);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
-      const scoped = { ...(parsed as Record<string, unknown>), customerId: s.owner.customerId };
-      const { error } = await s.db.from("controller_state").update({ config: scoped, updated_at: new Date().toISOString() }).eq("id", s.id);
-      if (error) return { ok: false };
-      const delivered = await deliverConfig(scoped, s.owner.customerId, s.id, s.existing.connection_token, s.connection, process.env["REMOTE_CONTROL_KEY"] ?? "");
-      return { ok: true, delivered };
-    } catch { return { ok: false }; }
+      if (!s.existing) throw new Error("Customer settings unavailable");
+      const { remoteSettingsSchema } = await import("./metatrader-contract");
+      const patch = remoteSettingsSchema.parse(JSON.parse(data.config));
+      const key = process.env["METATRADER_LINK_KEY"] ?? "";
+      const target = await remoteScope(s, key);
+      const { remoteRequest, readAccount } = await import("./metatrader.server");
+      await remoteRequest(target, key, patch);
+      const snapshot = await readAccount(target, key);
+      await saveSnapshot(s, snapshot);
+      return { ok: true, delivered: "sent" as const, config: JSON.stringify(snapshot), error: "" };
+    } catch (error) { return { ok: false, delivered: "failed" as const, config: null, error: connectionError(error) }; }
   });
 
 export const setPushTarget = createServerFn({ method: "POST" })
-  .inputValidator((d) => customerRequest.extend({ url: z.string().max(500), key: z.string().max(200).optional() }).parse(d))
+  .inputValidator((d) => customerRequest.extend({ url: z.string().max(500) }).parse(d))
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "no-store");
     try {
       const s = await scope(data, process.env["LICENSE_HUB_LINK_KEY"] ?? "", process.env["LICENSE_SESSION_SECRET"] ?? "");
-      if (!s.existing || data.url !== s.connection.push_url || data.key) return { ok: false, test: "off" as const };
-      const config = s.existing.config && typeof s.existing.config === "object" && !Array.isArray(s.existing.config) ? s.existing.config as Record<string, unknown> : {};
-      const test = await deliverConfig(config, s.owner.customerId, s.id, s.existing.connection_token, s.connection, process.env["REMOTE_CONTROL_KEY"] ?? "");
-      return { ok: true, test };
-    } catch { return { ok: false, test: "off" as const }; }
+      if (data.url !== `${METATRADER_BASE_URL}/api/public/remote-config`) throw new Error("Untrusted receiver address");
+      const key = process.env["METATRADER_LINK_KEY"] ?? "";
+      const target = await remoteScope(s, key);
+      const { remoteRequest, readAccount } = await import("./metatrader.server");
+      await remoteRequest(target, key, {});
+      const snapshot = await readAccount(target, key);
+      await saveSnapshot(s, snapshot);
+      return { ok: true, test: "sent" as const, config: JSON.stringify(snapshot), error: "" };
+    } catch (error) { return { ok: false, test: "failed" as const, config: null, error: connectionError(error) }; }
   });
 
 export const changePassword = createServerFn({ method: "POST" })

@@ -3,13 +3,14 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { getLivePrice } from "@/lib/prices.functions";
 import { SYMBOLS, BROKERS } from "@/lib/symbols";
-import { useConfig, hydrateConfig, sessionPassword, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
+import { useConfig, hydrateConfig, sessionPassword, useSyncStatus, syncStatus, reportConnection, type Config, type ThemeMode } from "@/lib/controller-store";
 import { loadRemoteConfig, changePassword } from "@/lib/sync.functions";
 import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
 import logo from "@/assets/logo.png";
 import { installationDeviceId } from "@/lib/device-id";
 import { LICENSE_MANAGER_URL } from "@/lib/license-manager-link";
+import { customerId } from "@/lib/customer-id";
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/,/g, " ");
 const APP_VERSION = "v2.9.0";
@@ -46,9 +47,9 @@ function ThemePicker({ value, onChange, darkSub, lightSub }: { value: ThemeMode;
 export function Controller() {
   const { cfg, update, ready } = useConfig();
   const priceFn = useServerFn(getLivePrice);
-  const sym = SYMBOLS.find((s) => s.code === cfg.symbol) ?? SYMBOLS[0]!;
+  const sym = SYMBOLS.find((s) => s.code === cfg.symbol) ?? { code: "XAUUSD", digits: 2, pip: 0.01 };
   const [live, setLive] = useState<number | null>(null);
-  const [sim, setSim] = useState<number | null>(null);
+  const sim = cfg.prices[cfg.symbol] ?? cfg.price ?? null;
   const [locked, setLocked] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
   const [push, setPush] = useState({ url: "", hasKey: false });
@@ -77,30 +78,40 @@ export function Controller() {
     return () => mq.removeEventListener("change", apply);
   }, [cfg.ctrlTheme]);
 
-  // Real price every 10s, with tiny tick interpolation between fetches for the simulator feed
+  // Reference spot price is separate from authoritative MetaTrader prices.
   useEffect(() => {
     let alive = true;
-    setLive(null); setSim(null);
+    setLive(null);
     const pull = async () => {
       const r = await priceFn({ data: { symbol: sym.code } });
       if (!alive) return;
-      if (r.price != null) { setLive(r.price); setSim(r.price); } else if (r.error) toast.error(r.error);
+      if (r.price != null) { setLive(r.price); } else if (r.error) toast.error(r.error);
     };
     pull();
     const id = setInterval(pull, 10000);
     return () => { alive = false; clearInterval(id); };
   }, [sym.code, priceFn]);
   useEffect(() => {
-    if (live == null) return;
-    const id = setInterval(() => {
-      setSim((p) => {
-        const base = p ?? live;
-        const drift = (live - base) * 0.3 + (Math.random() - 0.5) * sym.pip * 4;
-        return base + drift;
-      });
-    }, 1000);
-    return () => clearInterval(id);
-  }, [live, sym.pip]);
+    if (locked) return;
+    let alive = true;
+    let busy = false;
+    const id = customerId.get();
+    const isSaving = () => syncStatus.state === "saving";
+    const refreshAccount = async () => {
+      if (busy || isSaving()) return;
+      const revision = syncStatus.revision;
+      busy = true;
+      try {
+        const result = await loadFn({ data: { deviceId: installationDeviceId(), password: sessionPassword.get() } });
+        if (!alive || customerId.get() !== id || isSaving() || revision !== syncStatus.revision) return;
+        if (result.ok && result.config) hydrateConfig(JSON.parse(result.config) as Partial<Config>);
+        reportConnection(result.error);
+      } catch { if (alive) reportConnection("Could not refresh the MetaTrader account"); }
+      finally { busy = false; }
+    };
+    const timer = setInterval(refreshAccount, 2000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [locked, loadFn]);
 
   // MT5 alone reports authoritative account values; the remote never recalculates them.
   const equity = cfg.equity;
@@ -120,6 +131,7 @@ export function Controller() {
             if (!r.ok) { toast.error("Could not unlock: check password and license"); return; }
             sessionPassword.set(unlockPw);
             setPush({ url: r.pushUrl, hasKey: r.hasPushKey });
+            reportConnection(r.error);
             const remote = JSON.parse(r.config || "{}") as Partial<Config>;
             hydrateConfig(remote);
             setDraft((d) => ({ ...d, ...remote }));
@@ -148,7 +160,7 @@ export function Controller() {
         </div>
         <div className="mt-4 flex flex-wrap gap-3">
           <span className={`chip ${statusTone}`}><span className="h-2.5 w-2.5 animate-pulse-dot rounded-full bg-current" />{cfg.botRunning ? "BOT RUNNING" : "BOT IDLE"}</span>
-          <button className="chip" onClick={() => live1("ctrlTheme", cfg.ctrlTheme === "auto" ? "dark" : cfg.ctrlTheme === "dark" ? "light" : "auto")}>🌗 {cfg.ctrlTheme[0]!.toUpperCase() + cfg.ctrlTheme.slice(1)}</button>
+          <button className="chip" onClick={() => live1("ctrlTheme", cfg.ctrlTheme === "auto" ? "dark" : cfg.ctrlTheme === "dark" ? "light" : "auto")}>🌗 {cfg.ctrlTheme.charAt(0).toUpperCase() + cfg.ctrlTheme.slice(1)}</button>
           <button className="chip border-primary bg-primary-soft text-primary" onClick={() => document.getElementById("ota")?.scrollIntoView({ behavior: "smooth" })}>⬇️ Pull OTA</button>
           <span className={`chip text-sm ${sync === "error" ? "border-destructive text-destructive" : "text-muted-foreground"}`}>{sync === "saving" ? "⏳ Syncing…" : sync === "error" ? "⚠️ Sync failed" : "☁️ Synced"}</span>
           <button className="chip" onClick={() => { sessionPassword.set(""); setLocked(true); }}>🔒 Lock</button>
@@ -223,8 +235,10 @@ export function Controller() {
           <button className="btn-success py-3" onClick={() => { update({ closeAllNonce: cfg.closeAllNonce + 1 }); toast.success("Close-all command queued for MT5"); }}>💰 Close All Profit</button>
         </div>
 
-        <div className="mt-4 rounded-xl border border-border bg-muted p-4 text-sm text-muted-foreground">
-          MT5 is the only source of truth for open positions, balance, equity and profit. This screen sends commands only.
+        <h3 className="mt-4 font-bold">Open Positions ({cfg.positions.length})</h3>
+        <div className="divide-y divide-border text-sm">
+          {cfg.positions.map((position, index) => <div key={position.ticket ?? position.id ?? index} className="flex flex-wrap justify-between gap-2 py-2"><span>{position.symbol} · {position.type ?? position.side} · {position.volume ?? position.lot}</span><span className="font-mono">${fmt(position.profit ?? 0)}</span></div>)}
+          {!cfg.positions.length && <p className="py-2 text-muted-foreground">{syncStatus.error ? "Account unavailable" : "No open positions"}</p>}
         </div>
       </section>
 
@@ -236,6 +250,8 @@ export function Controller() {
           <Stat label="Equity" value={fmt(equity)} />
           <Stat label="Floating P/L" value={fmt(floating)} tone="primary" />
           <Stat label="Free Margin" value={fmt(equity)} />
+          <Stat label="Deposits" value={fmt(cfg.deposit)} />
+          <Stat label="Withdrawals" value={fmt(cfg.withdrawal)} />
         </div>
         <Label>🎨 Theme (All Pages)</Label>
         <ThemePicker value={cfg.simTheme} onChange={(t) => live1("simTheme", t)} darkSub="Black MT5 UI" lightSub="White MT5 UI" />
@@ -345,7 +361,7 @@ export function Controller() {
         <button className="btn-primary mt-4 w-full py-3 text-lg" disabled={checking} onClick={async () => {
           setChecking(true);
           const r = await priceFn({ data: { symbol: sym.code } });
-          if (r.price != null) { setLive(r.price); setSim(r.price); }
+          if (r.price != null) { setLive(r.price); }
           setChecking(false);
           toast.success(`You're on the latest version (${APP_VERSION}). Prices refreshed.`);
         }}>{checking ? "Checking…" : "⬇️ CHECK & PULL OTA UPDATES"}</button>

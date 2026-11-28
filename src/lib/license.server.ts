@@ -13,6 +13,7 @@ export type HubResult = {
   apps: string[];
   plan: string;
   expiresAt: string | null;
+  subject?: string;
 };
 
 const hubResponseSchema = z.looseObject({
@@ -26,6 +27,7 @@ const hubResponseSchema = z.looseObject({
   plan: z.string().max(100).optional(),
   expiresAt: z.string().nullable().optional(),
   expires_at: z.string().nullable().optional(),
+  subject: z.string().trim().min(1).max(200).optional(),
 });
 
 function appNames(value: unknown): string[] {
@@ -79,6 +81,7 @@ export async function verifyHubLicense(
       apps: [...new Set([...appNames(data.apps), ...appNames(data.appUsage), ...appNames(data.usage)])],
       plan: data.plan ?? "",
       expiresAt: data.expiresAt ?? data.expires_at ?? null,
+      ...(data.subject ? { subject: data.subject } : {}),
     };
   } catch {
     return failed("License verification is unavailable. Please try again.");

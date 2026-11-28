@@ -7,7 +7,7 @@ import { clearLicenseSession, restoreLicense } from "@/lib/license.functions";
 import { customerId, purgeLegacyLicenseCredentials } from "@/lib/customer-id";
 import { installationDeviceId } from "@/lib/device-id";
 import { CONNECTED_APPS } from "@/lib/customer-license";
-import { sessionPassword, useSyncStatus, syncStatus } from "@/lib/controller-store";
+import { sessionPassword, useSyncStatus, syncStatus, reportConnection, hydrateConfig, type Config } from "@/lib/controller-store";
 import { Button } from "@/components/ui/button";
 import { LICENSE_MANAGER_URL } from "@/lib/license-manager-link";
 
@@ -15,7 +15,7 @@ export const SIMULATOR_PROMPT = `Connect this app to Exness’s central licensin
 
 SECURITY: Store license credentials only in an encrypted, device-bound server session. Derive Customer ID from that verified session on every account read, setting change and trading command. Never accept a browser-supplied Customer ID as authorization and never fall back to shared/global account state. Keep each customer's balances, positions, history, settings and commands isolated.
 
-Remote controller protocol: POST /api/public/remote-config must retain the existing REMOTE_CONTROL_KEY service credential. Require X-Customer-ID and a JSON body customerId that exactly matches it. Also validate X-Controller-Scope and X-Controller-Token when present. Reject missing, unknown or mismatched customer IDs and apply changes only to that customer's account. The fallback feed is GET https://highfrequencybott.lovable.app/api/public/simulator-config with Authorization: Bearer <REMOTE_CONTROL_KEY> and X-Customer-ID; it has no global feed.
+MetaTrader is published at https://metatradder.lovable.app. Use the same server-only METATRADER_LINK_KEY through secure secret forms in all four apps; never rotate the existing secrets. For a registered main owner, first POST /api/public/owner-link with reviewed:true, the central subject and registered deviceId; persist the returned tenantId and reject conflicting mappings. Owner requests require X-Customer-ID: OWNER-MAIN, X-Account-ID: 00000000-0000-4000-8000-000000000001, and X-Ecosystem-Tenant: the verified tenantId. Never promote an ordinary customer to the owner account. Preserve central customer/device verification and customer scope on ordinary customer requests. GET /api/public/remote-config reads authoritative account state; POST writes only changed controls, never cached balance/equity/profit/funding totals. Send {} only for a connection test.
 
 MT5 is the only source of truth for balance, equity, profit, positions and history. The remote sends commands, not locally calculated balances. Handle accountCommand/accountCommandAmount/accountCommandNote/accountCommandNonce for deposit, withdrawal and reset commands, and return or expose authoritative account updates for the same verified Customer ID. Apply botRunning, closeAllNonce and growthTarget only to that customer's engine. Do not execute real trading commands in tests. Test two customers and prove A cannot read or change B. Publish after verification.`;
 
@@ -53,9 +53,11 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
   return (
     <section className="panel">
       <h2 className="text-2xl font-bold">Connection</h2>
+      {syncStatus.error && <p role="alert" className="mt-3 break-words text-sm text-destructive">{syncStatus.error}</p>}
+      {syncStatus.lastReadAt && <p className="mt-2 text-sm text-muted-foreground">Last account update: {new Date(syncStatus.lastReadAt).toLocaleTimeString()}</p>}
       <div className="mt-3 flex items-center gap-2 text-sm">
         <span className={`h-2.5 w-2.5 rounded-full ${delivered === "sent" ? "bg-success" : delivered === "failed" ? "bg-destructive" : "bg-muted-foreground"}`} />
-        <span>{delivered === "sent" ? "Received the latest settings" : delivered === "failed" ? "Did not accept the last change" : "Not connected yet"}</span>
+        <span>{delivered === "sent" ? "Connected to MetaTrader" : delivered === "failed" ? "Connection failed" : "Not connected yet"}</span>
       </div>
       <label className="mb-2 mt-4 block font-medium text-muted-foreground" htmlFor="customer-id">Verified Customer ID</label>
       <input id="customer-id" className="field font-mono" value={cid} readOnly />
@@ -66,16 +68,17 @@ export function SimulatorLink({ initialUrl, hasKey }: { initialUrl: string; hasK
       {usageLoaded && apps.length < CONNECTED_APPS.length && <p className="mt-2 text-sm text-muted-foreground">Use this same Customer ID in your remaining apps.</p>}
       <label className="mb-2 mt-4 block font-medium text-muted-foreground" htmlFor="receiver-address">Production receiver address</label>
       <input id="receiver-address" className="field" value={initialUrl} readOnly />
-      <div className="mt-2 text-sm text-muted-foreground">Remote control key: {hasKey ? "Saved securely" : "Not configured"}</div>
+      <div className="mt-2 text-sm text-muted-foreground">MetaTrader link key: {hasKey ? "Saved securely" : "Not configured"}</div>
       <Button className="mt-3 w-full" disabled={saving || !initialUrl} onClick={async () => {
         setSaving(true);
         try {
           const r = await testFn({ data: { deviceId: installationDeviceId(), password: sessionPassword.get(), url: initialUrl } });
-          if (!r.ok) { toast.error("Could not test connection"); return; }
-          syncStatus.delivered = r.test; syncStatus.listeners.forEach((l) => l());
+          reportConnection(r.error);
+          if (!r.ok) { toast.error(r.error); return; }
+          if (r.config) hydrateConfig(JSON.parse(r.config) as Partial<Config>);
           if (r.test === "sent") toast.success("Connected — settings received");
           else toast.error("Connection refused. Admin must check the receiver.");
-        } catch { toast.error("Could not reach the trading app"); }
+        } catch { reportConnection("Could not reach MetaTrader"); toast.error("Could not reach the trading app"); }
         finally { setSaving(false); }
       }}>{saving ? "Testing…" : "Test Connection"}</Button>
       <a href={LICENSE_MANAGER_URL} target="_blank" rel="noreferrer" className="btn-dark mt-3 flex w-full items-center justify-center gap-2 py-3">License Management in Exness <ExternalLink className="h-4 w-4" /></a>
