@@ -29,8 +29,7 @@ use the editor.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
 
-- Controller settings flow through `publishConfig` to `controller_state` IDs derived server-side from a verified, active, device-bound license; local config/history/password keys use the same license scope so another customer's activity cannot leak. Never use the legacy `default` config or connection; it supplies only the initial password check for new private accounts.
-- Cross-app delivery requires a scope-aware GET handshake and matching scope acknowledgements before sending settings; the read-only feed requires the scope's private pairing token. Refuse legacy/global receivers to prevent cross-customer broadcasts, and send the project transport secret only to its intended deployment.
+- Controller settings flow through `publishConfig` (src/lib/controller-store.ts), which pushes to the `controller_state` row via password-checked server functions; each save is also POSTed (Bearer key) to the simulator's receiver URL stored server-side in that row; `/api/public/simulator-config` remains a read-only fallback feed. One sync path keeps both apps consistent.
 
 - Installability is manifest-only (public/manifest.webmanifest, no service worker) so previews never cache stale builds.
 - License keys: central license server lives in src/lib/license.server.ts, exposed to other apps via /api/public/license (check + identifier-protected manage); keys are bound to a browser-generated device ID because web apps cannot read MAC addresses.

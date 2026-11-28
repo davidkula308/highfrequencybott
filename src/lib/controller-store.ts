@@ -1,5 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { pushRemoteConfig } from "./sync.functions";
+import { customerId, customerLicense } from "./customer-id";
+import { customerStorageKey } from "./customer-license";
 import { privateStorageKey, type ControllerCredentials } from "./controller-isolation";
 import { getCustomerId } from "./customer-id";
 
@@ -48,67 +50,57 @@ export type HistoryRow = { id: string; type: "deposit" | "withdrawal" | "reset";
 export const DEFAULT_CONFIG: Config = {
   execMode: "both", outcome: "win", symbol: "XAUUSD", lot: 0.01, entryPips: 1.5, tradesPerWave: 6,
   cooldownSec: 5, holdSec: 12, startTime: "", continuity: "continuous", simTheme: "auto", ctrlTheme: "auto",
-  logoText: "exness", logoBg: "#FFDE02", logoFg: "#000000", logoImage: "", accountName: "Abdul Hakim",
-  company: "Exness Technologies Limited", login: "134683126", server: "Exness-MT5Real", email: "", phone: "",
-  balance: 2466.33, charge: 0, historyDeposit: 0, swap: 0, commission: 0, botRunning: false, growthTarget: 0, growthBase: 0, closeAllNonce: 0, version: 1,
+  logoText: "exness", logoBg: "#FFDE02", logoFg: "#000000", logoImage: "", accountName: "",
+  company: "Exness Technologies Limited", login: "", server: "Exness-MT5Real", email: "", phone: "",
+  balance: 0, charge: 0, historyDeposit: 0, swap: 0, commission: 0, botRunning: false, growthTarget: 0, growthBase: 0, closeAllNonce: 0, version: 1,
   updatedAt: new Date(0).toISOString(),
 };
 
+const configKey = () => customerStorageKey("config", customerId.get());
+const historyKey = () => customerStorageKey("history", customerId.get());
 const listeners = new Set<() => void>();
 let current: Config | null = null;
-let identity: (ControllerCredentials & { scopeId: string }) | null = null;
-
-export function setControllerIdentity(licenseKey: string, deviceId: string, scopeId: string) {
-  privateStorageKey(scopeId, "config");
-  clearTimeout(pushTimer);
-  identity = { licenseKey, deviceId, scopeId };
-  current = null;
-  syncStatus.delivered = "off";
-  setSync("idle");
-  listeners.forEach((l) => l());
-}
-export function controllerCredentials(): ControllerCredentials {
-  if (!identity) throw new Error("Activate your license first");
-  return { licenseKey: identity.licenseKey, deviceId: identity.deviceId };
-}
-function storageKey(kind: "config" | "history" | "password") {
-  if (!identity) throw new Error("Activate your license first");
-  return privateStorageKey(identity.scopeId, kind);
-}
+let currentCustomer = "";
 
 function load(): Config {
-  if (current) return current;
-  try { current = { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem(storageKey("config")) || "{}") }; }
+  const id = customerId.get();
+  if (current && currentCustomer === id) return current;
+  currentCustomer = id;
+  try { current = { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem(configKey()) || "{}") }; }
   catch { current = { ...DEFAULT_CONFIG }; }
-  return current ?? { ...DEFAULT_CONFIG };
+  return current;
 }
 
-export const sessionPassword = { get: () => sessionStorage.getItem(storageKey("password")) || "", set: (p: string) => sessionStorage.setItem(storageKey("password"), p) };
+const SKEY = "hfcb.session.pw";
+export const sessionPassword = { get: () => sessionStorage.getItem(SKEY) || "", set: (p: string) => sessionStorage.setItem(SKEY, p) };
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
+export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off", listeners: new Set<() => void>() };
 export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off" | "private_required" | "customer_required", listeners: new Set<() => void>() };
 function setSync(st: typeof syncStatus.state) { syncStatus.state = st; syncStatus.listeners.forEach((l) => l()); }
 
 function schedulePush() {
   clearTimeout(pushTimer);
-  const credentials = controllerCredentials();
+  const credentials = customerLicense.get();
   const password = sessionPassword.get();
   const config = JSON.stringify(load());
-  const scopeId = identity?.scopeId;
   setSync("saving");
   pushTimer = setTimeout(async () => {
+    if (customerId.get() !== credentials.customerId) return;
     try {
+      const r = await pushRemoteConfig({ data: { ...credentials, password, config } });
       const r = await pushRemoteConfig({ data: { ...credentials, password, config, customerId: getCustomerId() } });
       if (identity?.scopeId !== scopeId) return;
       if (r.ok && "delivered" in r) syncStatus.delivered = r.delivered;
       setSync(r.ok ? "saved" : "error");
-    } catch { if (identity?.scopeId === scopeId) setSync("error"); }
+    } catch { setSync("error"); }
   }, 400);
 }
 
 /** Replace local config with the online copy (used after unlocking). */
 export function hydrateConfig(remote: Partial<Config>) {
+  currentCustomer = customerId.get();
   current = { ...DEFAULT_CONFIG, ...remote };
-  localStorage.setItem(storageKey("config"), JSON.stringify(current));
+  localStorage.setItem(configKey(), JSON.stringify(current));
   listeners.forEach((l) => l());
 }
 
@@ -116,7 +108,7 @@ export function hydrateConfig(remote: Partial<Config>) {
 export function publishConfig(patch: Partial<Config>) {
   const next = { ...load(), ...patch, version: load().version + 1, updatedAt: new Date().toISOString() };
   current = next;
-  localStorage.setItem(storageKey("config"), JSON.stringify(next));
+  localStorage.setItem(configKey(), JSON.stringify(next));
   listeners.forEach((l) => l());
   schedulePush();
   return next;
@@ -136,11 +128,11 @@ export function useConfig() {
 }
 
 export function getHistory(): HistoryRow[] {
-  try { return JSON.parse(localStorage.getItem(storageKey("history")) || "[]"); } catch { return []; }
+  try { return JSON.parse(localStorage.getItem(historyKey()) || "[]"); } catch { return []; }
 }
 export function addHistory(r: Omit<HistoryRow, "id" | "at">) {
   const rows = [{ ...r, id: crypto.randomUUID(), at: new Date().toISOString() }, ...getHistory()];
-  localStorage.setItem(storageKey("history"), JSON.stringify(rows.slice(0, 100)));
+  localStorage.setItem(historyKey(), JSON.stringify(rows.slice(0, 100)));
   return rows;
 }
 export function useSyncStatus() {
