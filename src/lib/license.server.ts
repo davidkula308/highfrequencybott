@@ -1,93 +1,135 @@
+import { useSession } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { manageActionSchema, type LicenseCredentials } from "./customer-license";
+import { licenseCredentialsSchema, type LicenseCredentials } from "./customer-license";
 
-export const APP_ID = "hfcb";
-type Db = Awaited<ReturnType<typeof admin>>;
-async function admin() {
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  return supabaseAdmin;
-}
-export async function sha(s: string) {
-  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
-  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
-}
-export function newKey() {
-  const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const r = crypto.getRandomValues(new Uint8Array(16));
-  const s = [...r].map((x) => a[x % a.length]).join("");
-  return `${s.slice(0, 4)}-${s.slice(4, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}`;
-}
-export function expiryFor(plan: string, days?: number): string | null {
-  if (plan === "lifetime") return null;
-  const d = plan === "30days" ? 30 : Math.max(1, Math.floor(days ?? 1));
-  return new Date(Date.now() + d * 86400000).toISOString();
-}
+export const LICENSE_HUB_URL = "https://exnessbroker.lovable.app/api/public/licenses";
+export const LICENSE_MANAGER_URL = "https://exnessbroker.lovable.app/licenses";
+const SESSION_SECONDS = 60 * 60 * 24 * 30;
 
-const resultSchema = z.object({ ok: z.boolean(), code: z.string(), message: z.string(), customerId: z.string().optional(), tenantId: z.string().optional(), licenseId: z.string().optional(), apps: z.array(z.string()).optional(), expiresAt: z.string().nullable().optional(), plan: z.string().optional() });
-export type CheckResult = z.infer<typeof resultSchema>;
+export type HubResult = {
+  ok: boolean;
+  message: string;
+  customerId: string;
+  apps: string[];
+  plan: string;
+  expiresAt: string | null;
+};
 
-export async function checkLicense(key: string, deviceId: string, appId: string, customerId: string, record = true): Promise<CheckResult> {
-  const db = await admin();
-  const { data, error } = await db.rpc("activate_customer_license", { p_key: key, p_device_id: deviceId, p_app_id: appId, p_customer_id: customerId, p_record: record });
-  if (error) throw new Error("License verification unavailable");
-  return resultSchema.parse(data);
-}
+const hubResponseSchema = z.looseObject({
+  ok: z.boolean(),
+  message: z.string().max(2000).optional(),
+  customerId: z.string().max(100).optional(),
+  customer_id: z.string().max(100).optional(),
+  apps: z.unknown().optional(),
+  appUsage: z.unknown().optional(),
+  usage: z.unknown().optional(),
+  plan: z.string().max(100).optional(),
+  expiresAt: z.string().nullable().optional(),
+  expires_at: z.string().nullable().optional(),
+});
 
-export async function authorizeCustomer(credentials: LicenseCredentials) {
-  const result = await checkLicense(credentials.key, credentials.deviceId, APP_ID, credentials.customerId, false);
-  if (!result.ok || !result.tenantId || !result.licenseId || !result.customerId) throw new Error(result.message);
-  return { tenantId: result.tenantId, licenseId: result.licenseId, customerId: result.customerId };
-}
-
-export async function verifyManager(identifier: string) {
-  const db = await admin();
-  const { data } = await db.from("license_settings").select("manager_hash").eq("id", "default").single();
-  return !!data && data.manager_hash === (await sha(identifier));
-}
-
-export type ManageAction = z.infer<typeof manageActionSchema>;
-
-export async function manage(identifier: string, input: unknown) {
-  if (!(await verifyManager(identifier))) return { ok: false as const, error: "Wrong identifier" };
-  const parsed = manageActionSchema.safeParse(input);
-  if (!parsed.success) return { ok: false as const, error: "Invalid license management request" };
-  const a = parsed.data;
-  const db: Db = await admin();
-  switch (a.op) {
-    case "create": {
-      let tenantId: string;
-      if (a.customerId) {
-        const { data: customer } = await db.from("license_customers").select("id").eq("customer_id", a.customerId).maybeSingle();
-        if (!customer) return { ok: false as const, error: "Customer ID not found. Leave blank to issue a new ID." };
-        tenantId = customer.id;
-      } else {
-        const { data: customer, error } = await db.from("license_customers").insert({ customer_id: `CUS-${crypto.randomUUID().replaceAll("-", "").toUpperCase()}` }).select("id").single();
-        if (error || !customer) return { ok: false as const, error: "Could not issue Customer ID" };
-        tenantId = customer.id;
-      }
-      const { error } = await db.from("licenses").insert({ license_key: newKey(), app_id: a.appId, tenant_id: tenantId, label: a.label, plan: a.plan, expires_at: expiryFor(a.plan, a.days) });
-      if (error) return { ok: false as const, error: error.message };
-      break;
-    }
-    case "assignCustomer": {
-      const { data: customer } = await db.from("license_customers").select("id").eq("customer_id", a.customerId).maybeSingle();
-      if (!customer) return { ok: false as const, error: "Customer ID not found" };
-      const { data: license } = await db.from("licenses").select("activated_at").eq("id", a.id).single();
-      if (!license || license.activated_at) return { ok: false as const, error: "Only unused licenses can be linked to another customer" };
-      const { error } = await db.from("licenses").update({ tenant_id: customer.id }).eq("id", a.id).is("activated_at", null);
-      if (error) return { ok: false as const, error: "Could not link license" };
-      break;
-    }
-    case "setStatus": await db.from("licenses").update({ status: a.status }).eq("id", a.id); break;
-    case "setPlan": await db.from("licenses").update({ plan: a.plan, expires_at: expiryFor(a.plan, a.days) }).eq("id", a.id); break;
-    case "resetDevice": await db.from("licenses").update({ device_id: a.deviceId?.trim() || null }).eq("id", a.id); break;
-    case "delete": await db.from("licenses").delete().eq("id", a.id); break;
-    case "changeIdentifier":
-      if (a.next.length < 4) return { ok: false as const, error: "At least 4 characters" };
-      await db.from("license_settings").update({ manager_hash: await sha(a.next) }).eq("id", "default"); break;
+function appNames(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((entry) => {
+      if (typeof entry === "string") return [entry];
+      if (!entry || typeof entry !== "object") return [];
+      const item = entry as Record<string, unknown>;
+      return [item["app"], item["appId"], item["app_id"], item["id"], item["name"]]
+        .find((candidate): candidate is string => typeof candidate === "string") ?? [];
+    });
   }
-  const { data } = await db.from("licenses").select("*").order("created_at", { ascending: false });
-  const { data: customers } = await db.from("license_customers").select("id, customer_id");
-  const { data: usages } = await db.from("license_app_usage").select("customer_id, app_id");
-  return { ok: true as const, licenses: (data ?? []).map((l) => ({ ...l, customer_id: customers?.find((c) => c.id === l.tenant_id)?.customer_id ?? "", apps: [...new Set(usages?.filter((u) => u.customer_id === l.tenant_id).map((u) => u.app_id) ?? [])] })) };
+  if (value && typeof value === "object") {
+    return Object.entries(value).filter(([, used]) => used === true).map(([app]) => app);
+  }
+  return [];
+}
+
+function failed(message: string): HubResult {
+  return { ok: false, message, customerId: "", apps: [], plan: "", expiresAt: null };
+}
+
+/** Server-to-server activation/check. The hub key is supplied by the handler, never browser code. */
+export async function verifyHubLicense(
+  credentials: LicenseCredentials,
+  action: "activate" | "check",
+  hubKey: string,
+  fetcher: typeof fetch = fetch,
+): Promise<HubResult> {
+  if (!hubKey) return failed("License verification is not configured");
+  try {
+    const response = await fetcher(LICENSE_HUB_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${hubKey}` },
+      body: JSON.stringify({ action, key: credentials.key, customerId: credentials.customerId, device: credentials.deviceId, app: "remote" }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    const raw: unknown = await response.json().catch(() => null);
+    const parsed = hubResponseSchema.safeParse(raw);
+    if (!parsed.success) return failed(response.ok ? "License service returned an invalid response" : "License access denied");
+    const data = parsed.data;
+    const message = data.message ?? (data.ok ? "License verified" : "License access denied");
+    if (!response.ok || !data.ok) return failed(message);
+    const customerId = (data.customerId ?? data.customer_id ?? "").trim();
+    if (!customerId || customerId !== credentials.customerId) return failed("Customer ID does not match this license");
+    return {
+      ok: true,
+      message,
+      customerId,
+      apps: [...new Set([...appNames(data.apps), ...appNames(data.appUsage), ...appNames(data.usage)])],
+      plan: data.plan ?? "",
+      expiresAt: data.expiresAt ?? data.expires_at ?? null,
+    };
+  } catch {
+    return failed("License verification is unavailable. Please try again.");
+  }
+}
+
+function sessionConfig(secret: string) {
+  if (!secret) throw new Error("License sessions are not configured");
+  return {
+    password: secret,
+    name: "hfcb_customer_session",
+    maxAge: SESSION_SECONDS,
+    cookie: { httpOnly: true, secure: true, sameSite: "lax" as const, path: "/" },
+  };
+}
+
+export async function activateCustomer(credentials: LicenseCredentials, hubKey: string, sessionSecret: string) {
+  const result = await verifyHubLicense(credentials, "activate", hubKey);
+  if (!result.ok) return result;
+  const session = await useSession<LicenseCredentials>(sessionConfig(sessionSecret));
+  await session.update(credentials);
+  return result;
+}
+
+export function assertInstallationSession(data: unknown, deviceId: string): LicenseCredentials {
+  const parsed = licenseCredentialsSchema.safeParse(data);
+  if (!parsed.success) throw new Error("Activate your license and Customer ID first");
+  if (parsed.data.deviceId !== deviceId) throw new Error("This activation belongs to a different installation");
+  return parsed.data;
+}
+
+/** Revalidates status, expiry, Customer ID and device with Exness on every protected action. */
+export async function authorizeCustomer(deviceId: string, hubKey: string, sessionSecret: string) {
+  const session = await useSession<LicenseCredentials>(sessionConfig(sessionSecret));
+  const credentials = assertInstallationSession(session.data, deviceId);
+  const result = await verifyHubLicense(credentials, "check", hubKey);
+  if (!result.ok) throw new Error(result.message);
+  return { credentials, customerId: result.customerId, result };
+}
+
+export async function restoreCustomer(deviceId: string, hubKey: string, sessionSecret: string) {
+  const authorized = await authorizeCustomer(deviceId, hubKey, sessionSecret);
+  return authorized.result;
+}
+
+export async function clearCustomerSession(sessionSecret: string) {
+  const session = await useSession<LicenseCredentials>(sessionConfig(sessionSecret));
+  await session.clear();
+}
+
+export async function sha(value: string) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(bytes)].map((x) => x.toString(16).padStart(2, "0")).join("");
 }

@@ -1,21 +1,36 @@
 import { createServerFn } from "@tanstack/react-start";
-import { z } from "zod";
-import { licenseCredentialsSchema } from "./customer-license";
+import { setResponseHeader } from "@tanstack/react-start/server";
+import { deviceSchema, licenseCredentialsSchema } from "./customer-license";
+
+const publicResult = (r: { ok: boolean; message: string; customerId: string; apps: string[]; plan: string; expiresAt: string | null }) => ({
+  ok: r.ok, message: r.message, customerId: r.customerId, apps: r.apps, plan: r.plan, expiresAt: r.expiresAt,
+});
 
 export const activateLicense = createServerFn({ method: "POST" })
   .inputValidator((d) => licenseCredentialsSchema.parse(d))
   .handler(async ({ data }) => {
-    const { checkLicense, APP_ID } = await import("./license.server");
-    const r = await checkLicense(data.key, data.deviceId, APP_ID, data.customerId);
-    return { ok: r.ok, message: r.message, customerId: r.customerId ?? "", apps: r.apps ?? [] };
+    setResponseHeader("Cache-Control", "no-store");
+    const { activateCustomer } = await import("./license.server");
+    const result = await activateCustomer(data, process.env["LICENSE_HUB_LINK_KEY"] ?? "", process.env["LICENSE_SESSION_SECRET"] ?? "");
+    return publicResult(result);
   });
 
-export const manageLicenses = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ identifier: z.string().min(1).max(100), action: z.string().max(2000) }).parse(d))
+export const restoreLicense = createServerFn({ method: "POST" })
+  .inputValidator((d) => deviceSchema.parse(d))
   .handler(async ({ data }) => {
-    const { manage } = await import("./license.server");
-    let action: unknown;
-    try { action = JSON.parse(data.action); } catch { return { ok: false as const, error: "Invalid request" }; }
-    const r = await manage(data.identifier, action);
-    return r.ok ? { ok: true as const, licenses: JSON.stringify(r.licenses) } : r;
+    setResponseHeader("Cache-Control", "no-store");
+    try {
+      const { restoreCustomer } = await import("./license.server");
+      const result = await restoreCustomer(data.deviceId, process.env["LICENSE_HUB_LINK_KEY"] ?? "", process.env["LICENSE_SESSION_SECRET"] ?? "");
+      return publicResult(result);
+    } catch (error) {
+      return publicResult({ ok: false, message: error instanceof Error ? error.message : "Activation required", customerId: "", apps: [], plan: "", expiresAt: null });
+    }
   });
+
+export const clearLicenseSession = createServerFn({ method: "POST" }).handler(async () => {
+  setResponseHeader("Cache-Control", "no-store");
+  const { clearCustomerSession } = await import("./license.server");
+  await clearCustomerSession(process.env["LICENSE_SESSION_SECRET"] ?? "");
+  return { ok: true };
+});

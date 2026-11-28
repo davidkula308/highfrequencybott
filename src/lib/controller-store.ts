@@ -1,13 +1,13 @@
 import { useEffect, useState, useCallback } from "react";
 import { pushRemoteConfig } from "./sync.functions";
-import { customerId, customerLicense } from "./customer-id";
+import { customerId } from "./customer-id";
 import { customerStorageKey } from "./customer-license";
-import { privateStorageKey, type ControllerCredentials } from "./controller-isolation";
-import { getCustomerId } from "./customer-id";
+import { installationDeviceId } from "./device-id";
 
 export type ThemeMode = "auto" | "dark" | "light";
 export type ExecMode = "buy" | "sell" | "both" | "candle" | "winlose";
 export type Outcome = "win" | "winlose";
+export type AccountCommand = "none" | "deposit" | "withdrawal" | "reset";
 
 export type Config = {
   execMode: ExecMode;
@@ -33,6 +33,8 @@ export type Config = {
   email: string;
   phone: string;
   balance: number;
+  equity: number;
+  profit: number;
   charge: number;
   historyDeposit: number;
   swap: number;
@@ -41,6 +43,10 @@ export type Config = {
   growthTarget: number;
   growthBase: number;
   closeAllNonce: number;
+  accountCommand: AccountCommand;
+  accountCommandAmount: number;
+  accountCommandNote: string;
+  accountCommandNonce: number;
   version: number;
   updatedAt: string;
 };
@@ -49,11 +55,13 @@ export type HistoryRow = { id: string; type: "deposit" | "withdrawal" | "reset";
 
 export const DEFAULT_CONFIG: Config = {
   execMode: "both", outcome: "win", symbol: "XAUUSD", lot: 0.01, entryPips: 1.5, tradesPerWave: 6,
-  cooldownSec: 5, holdSec: 12, startTime: "", continuity: "continuous", simTheme: "auto", ctrlTheme: "auto",
+  cooldownSec: 5, holdSec: 3, startTime: "", continuity: "continuous", simTheme: "auto", ctrlTheme: "auto",
   logoText: "exness", logoBg: "#FFDE02", logoFg: "#000000", logoImage: "", accountName: "",
   company: "Exness Technologies Limited", login: "", server: "Exness-MT5Real", email: "", phone: "",
-  balance: 0, charge: 0, historyDeposit: 0, swap: 0, commission: 0, botRunning: false, growthTarget: 0, growthBase: 0, closeAllNonce: 0, version: 1,
-  updatedAt: new Date(0).toISOString(),
+  balance: 0, equity: 0, profit: 0, charge: 0, historyDeposit: 0, swap: 0, commission: 0,
+  botRunning: false, growthTarget: 0, growthBase: 0, closeAllNonce: 0,
+  accountCommand: "none", accountCommandAmount: 0, accountCommandNote: "", accountCommandNonce: 0,
+  version: 1, updatedAt: new Date(0).toISOString(),
 };
 
 const configKey = () => customerStorageKey("config", customerId.get());
@@ -68,35 +76,31 @@ function load(): Config {
   currentCustomer = id;
   try { current = { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem(configKey()) || "{}") }; }
   catch { current = { ...DEFAULT_CONFIG }; }
-  return current;
+  return current ?? { ...DEFAULT_CONFIG };
 }
 
 const SKEY = "hfcb.session.pw";
 export const sessionPassword = { get: () => sessionStorage.getItem(SKEY) || "", set: (p: string) => sessionStorage.setItem(SKEY, p) };
 let pushTimer: ReturnType<typeof setTimeout> | undefined;
 export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off", listeners: new Set<() => void>() };
-export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off" | "private_required" | "customer_required", listeners: new Set<() => void>() };
 function setSync(st: typeof syncStatus.state) { syncStatus.state = st; syncStatus.listeners.forEach((l) => l()); }
 
 function schedulePush() {
   clearTimeout(pushTimer);
-  const credentials = customerLicense.get();
+  const scopedCustomer = customerId.get();
   const password = sessionPassword.get();
   const config = JSON.stringify(load());
   setSync("saving");
   pushTimer = setTimeout(async () => {
-    if (customerId.get() !== credentials.customerId) return;
+    if (!scopedCustomer || customerId.get() !== scopedCustomer) { setSync("error"); return; }
     try {
-      const r = await pushRemoteConfig({ data: { ...credentials, password, config } });
-      const r = await pushRemoteConfig({ data: { ...credentials, password, config, customerId: getCustomerId() } });
-      if (identity?.scopeId !== scopeId) return;
+      const r = await pushRemoteConfig({ data: { deviceId: installationDeviceId(), password, config } });
       if (r.ok && "delivered" in r) syncStatus.delivered = r.delivered;
       setSync(r.ok ? "saved" : "error");
     } catch { setSync("error"); }
   }, 400);
 }
 
-/** Replace local config with the online copy (used after unlocking). */
 export function hydrateConfig(remote: Partial<Config>) {
   currentCustomer = customerId.get();
   current = { ...DEFAULT_CONFIG, ...remote };
@@ -104,7 +108,7 @@ export function hydrateConfig(remote: Partial<Config>) {
   listeners.forEach((l) => l());
 }
 
-/** Publishes the config: saved on this device and pushed online for the simulator to read. */
+/** Saves remote commands/settings; MT5 remains the sole account and profit source of truth. */
 export function publishConfig(patch: Partial<Config>) {
   const next = { ...load(), ...patch, version: load().version + 1, updatedAt: new Date().toISOString() };
   current = next;
@@ -129,11 +133,6 @@ export function useConfig() {
 
 export function getHistory(): HistoryRow[] {
   try { return JSON.parse(localStorage.getItem(historyKey()) || "[]"); } catch { return []; }
-}
-export function addHistory(r: Omit<HistoryRow, "id" | "at">) {
-  const rows = [{ ...r, id: crypto.randomUUID(), at: new Date().toISOString() }, ...getHistory()];
-  localStorage.setItem(historyKey(), JSON.stringify(rows.slice(0, 100)));
-  return rows;
 }
 export function useSyncStatus() {
   const [st, setSt] = useState(syncStatus.state);

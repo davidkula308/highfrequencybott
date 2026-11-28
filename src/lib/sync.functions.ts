@@ -1,147 +1,132 @@
 import { createServerFn } from "@tanstack/react-start";
+import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { licenseCredentialsSchema } from "./customer-license";
+import { customerRowId, deviceSchema } from "./customer-license";
+import { normalizeCustomerId } from "./customer-id";
 
-const customerRequest = licenseCredentialsSchema.extend({ password: z.string().min(1).max(100) });
+const customerRequest = deviceSchema.extend({ password: z.string().min(1).max(100) });
+type CustomerRequest = z.infer<typeof customerRequest>;
+type Connection = { push_url: string; push_key: string; connection_token: string };
 
-/** Authorization always derives the tenant from the license, never a supplied row ID. */
-async function scope(data: z.infer<typeof customerRequest>, create = false) {
+async function scope(data: CustomerRequest, hubKey: string, sessionSecret: string, create = false) {
   const { authorizeCustomer, sha } = await import("./license.server");
-  const owner = await authorizeCustomer(data);
+  const owner = await authorizeCustomer(data.deviceId, hubKey, sessionSecret);
   const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");
-  const { data: connection, error: connectionError } = await db.from("controller_state").select("password_hash, push_url, push_key").eq("id", "default").single();
+  const { data: connection, error: connectionError } = await db.from("controller_state").select("password_hash, push_url, push_key, connection_token").eq("id", "default").single();
   if (connectionError || !connection) throw new Error("Connection settings unavailable");
-  const id = `customer:${owner.tenantId}`;
-  const { data: existing, error } = await db.from("controller_state").select("config, password_hash, updated_at").eq("id", id).eq("tenant_id", owner.tenantId).maybeSingle();
+  const id = customerRowId(owner.customerId);
+  let { data: existing, error } = await db.from("controller_state").select("config, password_hash, updated_at, connection_token").eq("id", id).maybeSingle();
   if (error) throw new Error("Customer settings unavailable");
   const hash = await sha(data.password);
   if ((existing?.password_hash ?? connection.password_hash) !== hash) throw new Error("Wrong password");
   if (!existing && create) {
-    const { error: insertError } = await db.from("controller_state").upsert({ id, tenant_id: owner.tenantId, license_id: owner.licenseId, config: {}, password_hash: hash }, { onConflict: "id", ignoreDuplicates: true });
+    const { error: insertError } = await db.from("controller_state").insert({ id, config: { customerId: owner.customerId }, password_hash: hash });
     if (insertError) throw new Error("Could not create customer settings");
+    const created = await db.from("controller_state").select("config, password_hash, updated_at, connection_token").eq("id", id).single();
+    if (created.error) throw new Error("Customer settings unavailable");
+    existing = created.data;
   }
   return { db, owner, id, existing, connection };
 }
-import { confirmsIsolation, receiverUrl } from "./controller-isolation";
-import { normalizeCustomerId } from "./customer-id";
 
-const access = z.object({ password: z.string().min(1).max(100), licenseKey: z.string().min(4).max(64), deviceId: z.string().min(8).max(100) });
-const customer = { customerId: z.string().max(100).optional() };
+export function simulatorReceiver(address: string) {
+  try {
+    const url = new URL(address);
+    if (url.protocol !== "https:" || url.hostname !== "metatraderrr.lovable.app" || url.pathname !== "/api/public/remote-config") return null;
+    return url.toString();
+  } catch { return null; }
+}
+
+/** Uses only the server-verified Customer ID; callers cannot supply a different account. */
+export async function deliverConfig(
+  config: Record<string, unknown>,
+  verifiedCustomerId: string,
+  scopeId: string,
+  scopeToken: string,
+  connection: Connection,
+  remoteKey: string,
+  fetcher: typeof fetch = fetch,
+): Promise<"sent" | "failed" | "off"> {
+  const target = simulatorReceiver(connection.push_url);
+  if (!target) return connection.push_url ? "failed" : "off";
+  const customerId = normalizeCustomerId(verifiedCustomerId);
+  const key = remoteKey || connection.push_key;
+  if (!customerId || !key) return "failed";
+  try {
+    const response = await fetcher(target, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${key}`,
+        "X-Customer-ID": customerId,
+        "X-Controller-Scope": scopeId,
+        "X-Controller-Token": scopeToken,
+      },
+      body: JSON.stringify({ ...config, customerId, scopeId, isolationVersion: 1 }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(8000),
+    });
+    return response.ok ? "sent" : "failed";
+  } catch { return "failed"; }
+}
 
 export const checkPassword = createServerFn({ method: "POST" })
   .inputValidator((d) => customerRequest.parse(d))
   .handler(async ({ data }) => {
-    try { await scope(data); return { ok: true }; } catch { return { ok: false }; }
+    setResponseHeader("Cache-Control", "no-store");
+    try { await scope(data, process.env["LICENSE_HUB_LINK_KEY"] ?? "", process.env["LICENSE_SESSION_SECRET"] ?? ""); return { ok: true }; }
+    catch { return { ok: false }; }
   });
 
 export const loadRemoteConfig = createServerFn({ method: "POST" })
   .inputValidator((d) => customerRequest.parse(d))
   .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "no-store");
     try {
-      const s = await scope(data, true);
+      const s = await scope(data, process.env["LICENSE_HUB_LINK_KEY"] ?? "", process.env["LICENSE_SESSION_SECRET"] ?? "", true);
       return { ok: true, config: JSON.stringify(s.existing?.config ?? {}), pushUrl: s.connection.push_url, hasPushKey: Boolean(process.env["REMOTE_CONTROL_KEY"] || s.connection.push_key) };
     } catch { return { ok: false, config: null, pushUrl: "", hasPushKey: false }; }
   });
 
-async function deliver(config: unknown, customerId: string, connection: { push_url: string; push_key: string }): Promise<"sent" | "failed" | "off"> {
-  if (!connection.push_url) return "off";
-  const key = process.env["REMOTE_CONTROL_KEY"] || connection.push_key;
-  if (!key) return "failed";
-  .inputValidator((d) => access.parse(d))
-  .handler(async ({ data }) => {
-    const { authorizeController } = await import("./controller-access.server");
-    const authorized = await authorizeController(data, data.password, true);
-    if (!authorized) return { ok: false as const, config: null, pushUrl: "", hasPushKey: false, scopeId: "", connectionToken: "" };
-    const { row, scopeId } = authorized;
-    return { ok: true as const, config: JSON.stringify(row.config), pushUrl: row.push_url, hasPushKey: !!row.push_key, scopeId, connectionToken: row.connection_token };
-  });
-
-export const pushRemoteConfig = createServerFn({ method: "POST" })
-  .inputValidator((d) => access.extend({ config: z.string().max(800_000), ...customer }).parse(d))
-  .handler(async ({ data }) => {
-    const { authorizeController } = await import("./controller-access.server");
-    const authorized = await authorizeController(data, data.password);
-    if (!authorized) return { ok: false };
-    let parsed: unknown;
-    try { parsed = JSON.parse(data.config); } catch { return { ok: false }; }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
-    const { db, scopeId, row } = authorized;
-    const { error } = await db.from("controller_state").update({ config: parsed as never, updated_at: new Date().toISOString() }).eq("id", scopeId);
-    if (error) return { ok: false };
-    const delivered = await deliver(parsed, scopeId, row.push_url, row.push_key, row.connection_token, data.customerId);
-    return { ok: true, delivered };
-  });
-
-/** Never send settings to a legacy receiver that could broadcast them to all users. */
-async function deliver(config: unknown, scopeId: string, address: string, savedKey: string, token: string, rawCustomerId: string | undefined): Promise<"sent" | "failed" | "off" | "private_required" | "customer_required"> {
-  if (!address) return "off";
-  // Without a customer ID the simulator cannot tell which account to change, so nothing is sent.
-  const customerId = normalizeCustomerId(rawCustomerId);
-  if (!customerId) return "customer_required";
-  const target = receiverUrl(address);
-  if (!target || !token) return "failed";
-  // The project-wide credential may only go to its intended published trading app.
-  const key = target.hostname === "metatraderrr.lovable.app" ? process.env["REMOTE_CONTROL_KEY"] || savedKey : savedKey;
-  if (!key) return "failed";
-  const headers = { "Content-Type": "application/json", Authorization: `Bearer ${key}`, "X-Controller-Scope": scopeId, "X-Controller-Token": token, "X-Customer-Id": customerId };
-  try {
-    const r = await fetch(connection.push_url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Customer-Id": customerId, Authorization: `Bearer ${key}` },
-      body: JSON.stringify(config),
-      redirect: "error",
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!r.ok) console.error("Trading app rejected customer update", r.status);
-    return r.ok ? "sent" : "failed";
-  } catch { return "failed"; }
-}
-
 export const pushRemoteConfig = createServerFn({ method: "POST" })
   .inputValidator((d) => customerRequest.extend({ config: z.string().max(800_000) }).parse(d))
   .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "no-store");
     try {
-      const s = await scope(data);
+      const s = await scope(data, process.env["LICENSE_HUB_LINK_KEY"] ?? "", process.env["LICENSE_SESSION_SECRET"] ?? "");
       if (!s.existing) return { ok: false };
       const parsed: unknown = JSON.parse(data.config);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
-      const { error } = await s.db.from("controller_state").update({ config: parsed as never, updated_at: new Date().toISOString() }).eq("id", s.id).eq("tenant_id", s.owner.tenantId);
+      const scoped = { ...(parsed as Record<string, unknown>), customerId: s.owner.customerId };
+      const { error } = await s.db.from("controller_state").update({ config: scoped, updated_at: new Date().toISOString() }).eq("id", s.id);
       if (error) return { ok: false };
-      return { ok: true, delivered: await deliver(parsed, s.owner.customerId, s.connection) };
+      const delivered = await deliverConfig(scoped, s.owner.customerId, s.id, s.existing.connection_token, s.connection, process.env["REMOTE_CONTROL_KEY"] ?? "");
+      return { ok: true, delivered };
     } catch { return { ok: false }; }
   });
 
-/** Customer clients may test only the trusted administrator-configured receiver.
- * Arbitrary targets must never receive the shared server secret. */
 export const setPushTarget = createServerFn({ method: "POST" })
   .inputValidator((d) => customerRequest.extend({ url: z.string().max(500), key: z.string().max(200).optional() }).parse(d))
   .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "no-store");
     try {
-      const s = await scope(data);
-      if (data.url !== s.connection.push_url || data.key) return { ok: false, test: "off" as const };
-      return { ok: true, test: await deliver(s.existing?.config ?? {}, s.owner.customerId, s.connection) };
+      const s = await scope(data, process.env["LICENSE_HUB_LINK_KEY"] ?? "", process.env["LICENSE_SESSION_SECRET"] ?? "");
+      if (!s.existing || data.url !== s.connection.push_url || data.key) return { ok: false, test: "off" as const };
+      const config = s.existing.config && typeof s.existing.config === "object" && !Array.isArray(s.existing.config) ? s.existing.config as Record<string, unknown> : {};
+      const test = await deliverConfig(config, s.owner.customerId, s.id, s.existing.connection_token, s.connection, process.env["REMOTE_CONTROL_KEY"] ?? "");
+      return { ok: true, test };
     } catch { return { ok: false, test: "off" as const }; }
-  .inputValidator((d) => access.extend({ url: z.string().max(500), key: z.string().max(200).optional(), ...customer }).parse(d))
-  .handler(async ({ data }) => {
-    const { authorizeController } = await import("./controller-access.server");
-    const authorized = await authorizeController(data, data.password);
-    if (!authorized || (data.url && !receiverUrl(data.url))) return { ok: false, test: "off" as const };
-    const { db, scopeId, row } = authorized;
-    const patch: { push_url: string; push_key?: string } = { push_url: data.url };
-    if (data.key !== undefined && data.key !== "") patch.push_key = data.key;
-    const { error } = await db.from("controller_state").update(patch).eq("id", scopeId);
-    if (error) return { ok: false, test: "off" as const };
-    return { ok: true, test: await deliver(row.config, scopeId, data.url, patch.push_key ?? row.push_key, row.connection_token, data.customerId) };
   });
 
 export const changePassword = createServerFn({ method: "POST" })
   .inputValidator((d) => customerRequest.extend({ next: z.string().min(4).max(100) }).parse(d))
   .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "no-store");
     try {
-      const s = await scope(data);
-      const { sha } = await import("./license.server");
+      const s = await scope(data, process.env["LICENSE_HUB_LINK_KEY"] ?? "", process.env["LICENSE_SESSION_SECRET"] ?? "");
       if (!s.existing) return { ok: false };
-      const { error } = await s.db.from("controller_state").update({ password_hash: await sha(data.next) }).eq("id", s.id).eq("tenant_id", s.owner.tenantId);
+      const { sha } = await import("./license.server");
+      const { error } = await s.db.from("controller_state").update({ password_hash: await sha(data.next) }).eq("id", s.id);
       return { ok: !error };
     } catch { return { ok: false }; }
   });

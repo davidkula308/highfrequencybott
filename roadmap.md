@@ -1,7 +1,10 @@
 # Customer isolation
-- [ ] Admin-issued customer identity and shared license activation registry.
-- [ ] License + Customer ID activation, linked-app status, and device storage.
-- [ ] Customer-scoped remote settings, history, commands, and protected fallback feed.
-- [ ] Tests and end-to-end customer isolation verification.
-- [ ] Other three apps: integrate central identity and customer-scoped data (requires changes in those projects).
-- [ ] MetaTrader: fast profit updates, volatile prices, independent 2–3 second trade closure (requires changes in that project).
+- [x] Replace local licensing with Exness central activation for app `remote`.
+- [x] Encrypt license credentials in a device-bound server session; remove browser key storage.
+- [x] Derive every saved configuration and Simulator call from the verified Customer ID.
+- [x] Add and run licensing, device binding, remembered-session and cross-customer denial tests (21 passing).
+- [x] Verify invalid activation fails closed in the preview without executing real trades; valid credentials were not available for a successful activation test.
+- [ ] Publish after security checks.
+- [ ] MT5 must accept matching X-Customer-ID/body customerId, expose authoritative account reads, and handle account commands (requires changes in that project).
+- [ ] Binance and Exness apps must use the same central activation and customer isolation (requires changes in those projects).
+- [ ] MetaTrader fast profit updates, volatile prices, independent 2–3 second trade closure (requires changes in that project).

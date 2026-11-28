@@ -1,30 +1,24 @@
 import { z } from "zod";
 
 export const CONNECTED_APPS = [
-  { id: "hfcb", name: "High Frequency Bot" },
+  { id: "remote", name: "High Frequency Bot" },
   { id: "mt5", name: "MetaTrader" },
   { id: "binance", name: "Binance" },
   { id: "exness", name: "Exness" },
 ] as const;
 
+/** Raw credentials are accepted only by activation. They are never returned to the browser. */
 export const licenseCredentialsSchema = z.object({
-  key: z.string().trim().min(4).max(64),
+  key: z.string().trim().min(4).max(128),
   customerId: z.string().trim().min(1).max(100),
-  deviceId: z.string().trim().min(8).max(100),
+  deviceId: z.uuid(),
 });
 export type LicenseCredentials = z.infer<typeof licenseCredentialsSchema>;
-export const appIdSchema = z.enum(["hfcb", "mt5", "binance", "exness"]);
+export const deviceSchema = z.object({ deviceId: z.uuid() });
 
-export const manageActionSchema = z.discriminatedUnion("op", [
-  z.object({ op: z.literal("list") }),
-  z.object({ op: z.literal("create"), appId: z.enum(["all", "hfcb", "mt5", "binance", "exness"]), label: z.string().max(200), plan: z.enum(["lifetime", "30days", "custom"]), days: z.number().int().min(1).max(36500).optional(), customerId: z.string().trim().max(100).optional() }),
-  z.object({ op: z.literal("assignCustomer"), id: z.uuid(), customerId: z.string().trim().min(1).max(100) }),
-  z.object({ op: z.literal("setStatus"), id: z.uuid(), status: z.enum(["active", "suspended", "revoked"]) }),
-  z.object({ op: z.literal("setPlan"), id: z.uuid(), plan: z.enum(["lifetime", "30days", "custom"]), days: z.number().int().min(1).max(36500).optional() }),
-  z.object({ op: z.literal("resetDevice"), id: z.uuid(), deviceId: z.string().trim().max(100).optional() }),
-  z.object({ op: z.literal("delete"), id: z.uuid() }),
-  z.object({ op: z.literal("changeIdentifier"), next: z.string().min(4).max(100) }),
-]);
+export function customerRowId(customerId: string) {
+  return `customer:${encodeURIComponent(customerId.trim())}`;
+}
 
 export function customerStorageKey(kind: "config" | "history", id: string) {
   if (!id.trim()) throw new Error("Activate a customer account first");

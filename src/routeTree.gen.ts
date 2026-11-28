@@ -10,17 +10,11 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as ApiPublicLicenseRouteImport } from './routes/api/public/license'
 import { Route as ApiPublicSimulatorConfigRouteImport } from './routes/api/public/simulator-config'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiPublicLicenseRoute = ApiPublicLicenseRouteImport.update({
-  id: '/api/public/license',
-  path: '/api/public/license',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPublicSimulatorConfigRoute =
@@ -32,31 +26,27 @@ const ApiPublicSimulatorConfigRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/api/public/license': typeof ApiPublicLicenseRoute
   '/api/public/simulator-config': typeof ApiPublicSimulatorConfigRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/api/public/license': typeof ApiPublicLicenseRoute
   '/api/public/simulator-config': typeof ApiPublicSimulatorConfigRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/api/public/license': typeof ApiPublicLicenseRoute
   '/api/public/simulator-config': typeof ApiPublicSimulatorConfigRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/api/public/license' | '/api/public/simulator-config'
+  fullPaths: '/' | '/api/public/simulator-config'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/api/public/license' | '/api/public/simulator-config'
-  id: '__root__' | '/' | '/api/public/license' | '/api/public/simulator-config'
+  to: '/' | '/api/public/simulator-config'
+  id: '__root__' | '/' | '/api/public/simulator-config'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  ApiPublicLicenseRoute: typeof ApiPublicLicenseRoute
   ApiPublicSimulatorConfigRoute: typeof ApiPublicSimulatorConfigRoute
 }
 
@@ -67,13 +57,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/public/license': {
-      id: '/api/public/license'
-      path: '/api/public/license'
-      fullPath: '/api/public/license'
-      preLoaderRoute: typeof ApiPublicLicenseRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/simulator-config': {
@@ -88,7 +71,6 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  ApiPublicLicenseRoute: ApiPublicLicenseRoute,
   ApiPublicSimulatorConfigRoute: ApiPublicSimulatorConfigRoute,
 }
 export const routeTree = rootRouteImport
