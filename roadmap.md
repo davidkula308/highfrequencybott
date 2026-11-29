@@ -1,5 +1,10 @@
 # Customer-scoped MT5 contract
 
+## Replacement app icon
+- [x] Replace the app, home-screen and favicon images with a distinct trading-knight mark.
+- [x] Rebuild APK 1.0.2 (version code 3) with the original signing identity; all 10 compiled icon images match, alignment and signature pass, and Fetch Updates downloads the exact signed package. Nine relevant tests pass with no browser errors.
+- [ ] Confirm installation on an Android phone; no Android device is available in this sandbox.
+
 ## One-time customer setup
 - [x] Automatically restore server-verified customer access with a dedicated encrypted HttpOnly cookie, never a permanently stored controller password; renew saved access on successful load and clear it on explicit Lock.
 - [x] Preserve the saved installation ID, load the customer's saved configuration, and show the existing server-side MT5 pairing without repeating link-code setup; keep manager access temporary.
