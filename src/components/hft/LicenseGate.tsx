@@ -6,6 +6,7 @@ import { hardwareDeviceId } from "@/lib/device-id";
 import { customerId, customerLicense } from "@/lib/customer-id";
 import { resetControllerSession } from "@/lib/controller-store";
 import { LicenseManager } from "./LicenseManager";
+import { InstallButton } from "./InstallButton";
 
 export function LicenseGate({ children }: { children: React.ReactNode }) {
   const fn = useServerFn(activateLicense);
@@ -62,7 +63,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
 
   if (state === "ok") return <>{children}</>;
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-5">
+    <div className="flex min-h-screen flex-col items-center justify-center gap-5 bg-background p-5">
       {mgr && <LicenseManager onClose={() => setMgr(false)} />}
       <form className="w-full max-w-md space-y-5 rounded-2xl border border-border bg-card p-6 text-center"
         onSubmit={(e) => { e.preventDefault(); if (key.trim() && cid.trim() && dev) void check(key.trim().toUpperCase(), cid.trim(), dev); }}>
@@ -95,6 +96,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
           <button type="button" className="w-full text-xs text-muted-foreground underline" onClick={() => setMgr(true)}>Admin</button>
         </>}
       </form>
+      <div className="w-full max-w-md"><InstallButton /></div>
     </div>
   );
 }

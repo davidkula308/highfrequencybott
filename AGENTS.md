@@ -37,4 +37,5 @@ use the editor.
 - Every MT5 GET/POST uses the server-only METATRADER_LINK_KEY plus the resolved customer row's X-Account-Token; the receiver is fixed, redirects are forbidden, and neither credential nor response bodies are logged or returned to browsers.
 
 - Installability is manifest-only (public/manifest.webmanifest, no service worker) so previews never cache stale builds.
+- APK downloads and update fetches use the same deployment's fixed package path, reject non-APK responses, and require a separate install click after fetching; native launcher icons require a rebuild with the existing signing identity.
 - License keys: central license server lives in src/lib/license.server.ts, exposed to other apps via /api/public/license (check + identifier-protected manage); keys are bound to a Customer ID and browser-generated device ID because web apps cannot read MAC addresses.

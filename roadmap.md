@@ -1,5 +1,12 @@
 # Customer-scoped MT5 contract
 
+## APK installation and updates
+- [x] Verify the existing APK and expose Install APK before activation as well as inside the controller.
+- [ ] Embed the current settings image as the Android launcher icon; blocked on the user's upload of the exact settings image. Existing signing files were located, not changed.
+- [x] Add Fetch Updates with uncached APK retrieval and a link to the latest published online app; preserve activation and customer storage.
+- [x] Browser-verify the real 2,565,902-byte APK download, online-update destination, missing-file error, and desktop/mobile layout; seven targeted tests pass with no browser runtime errors.
+- [ ] Verify installation and updates on an Android device after publication; no Android device is available in this sandbox.
+
 ## Balance and trade delivery repair
 - [x] Trace explicit balance changes through HFT and the MT5 receiver contract.
 - [x] Separate account saves from explicit Start/Stop/Close All; label the MT5 charge field as cumulative withdrawals and validate financial edits against returned account readings.
