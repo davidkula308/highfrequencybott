@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button";
 
 export const SIMULATOR_PROMPT = `Keep the existing MT5 receiver at /api/public/remote-config. The controller sends its server-only METATRADER_LINK_KEY as Authorization: Bearer <key>; MT5 must compare it with MT5's own REMOTE_CONTROL_KEY, whose value must match. Require X-Account-Token on every GET and POST. Restore /api/public/account-pairing so an activated MT5 customer can generate a five-minute, single-use Remote link code in Admin → Private app connections. Accept POST Authorization: Bearer <REMOTE_CONTROL_KEY> with {"target":"remote","code":"<code>"}; redeem it only for that customer and return {"token":"<new scoped account token>","accountId":"<that customer's account ID>"}. Hash stored tokens and never expose credentials or response bodies to browsers or logs. Resolve the token to that customer's own licensed installation, account, configuration and positions; reject missing or mismatched pairings with no global/default-account fallback. Return 200 {"ok":true} only after accepting a valid settings revision. Continuous mode opens two first, replenishes varying groups of two/three while earlier positions remain open, and uses 0.5–2-second timing. Explicit single runs retain their requested trade count, hold and cadence. GET returns the authoritative account, prices and actual positions. Keep Start/Stop/Close All immediate and drain positions individually on Stop. Do not reset existing customer data or licensing. Publish MT5 and test one paired customer without opening real trades.`;
 
-export function SimulatorLink() {
+export function SimulatorLink({ saved = false }: { saved?: boolean }) {
+  const [hasPairing, setHasPairing] = useState(saved);
   const [saving, setSaving] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [code, setCode] = useState("");
@@ -40,13 +41,17 @@ export function SimulatorLink() {
       </div>
       <p className="mt-3 text-sm text-muted-foreground">The service key and this customer's account token stay securely in the backend.</p>
 
-      <form className="mt-4 rounded-xl border border-border bg-muted p-3" onSubmit={async (event) => {
+      {hasPairing ? <div className="mt-4 flex items-center justify-between gap-3">
+        <span className="text-sm text-success">MT5 pairing saved</span>
+        <Button variant="outline" onClick={() => setHasPairing(false)}>Relink MT5</Button>
+      </div> : <form className="mt-4 rounded-xl border border-border bg-muted p-3" onSubmit={async (event) => {
         event.preventDefault();
         setPairing(true);
         try {
           const result = await pairFn({ data: { ...customerLicense.get(), password: sessionPassword.get(), code: code.trim() } });
           if (!result.ok) { paired("failed"); toast.error(result.error); return; }
           paired("sent");
+          setHasPairing(true);
           setCode("");
           toast.success("Customer paired — MT5 accepted the private account connection");
         } catch { paired("failed"); toast.error("Could not pair this customer with MT5"); }
@@ -56,7 +61,7 @@ export function SimulatorLink() {
         <p className="mt-1 text-sm text-muted-foreground">In MT5 Admin → Private app connections, choose Remote and generate a one-time link code.</p>
         <input id="mt5-link-code" className="field mt-3" value={code} onChange={(event) => setCode(event.target.value)} placeholder="Paste one-time MT5 link code" autoComplete="off" autoCapitalize="characters" />
         <Button type="submit" className="btn-primary mt-2 w-full py-3" disabled={pairing || code.trim().length < 6}>{pairing ? "Pairing…" : "🔗 Pair This Customer"}</Button>
-      </form>
+      </form>}
 
       <Button className="btn-primary mt-3 w-full py-3" disabled={saving} onClick={async () => {
         setSaving(true);

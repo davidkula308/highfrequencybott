@@ -39,4 +39,5 @@ use the editor.
 - Installability is manifest-only (public/manifest.webmanifest, no service worker) so previews never cache stale builds.
 - APK downloads and update fetches use the same deployment's fixed package path, reject non-APK responses, and require a separate install click after fetching; native launcher icons require a rebuild with the existing signing identity.
 - Manager authorization stays in mounted component memory only; background/pagehide/close clears it and invalidates pending responses so a late request cannot restore access.
+- Remember customer unlock only in a dedicated encrypted HttpOnly session bound to server-verified customer, tenant, license, installation and current password hash; revalidate the license on every operation and clear the cookie on explicit Lock. Never persist the controller password in localStorage or use customer setup to authorize managers.
 - License keys: central license server lives in src/lib/license.server.ts, exposed to other apps via /api/public/license (check + identifier-protected manage); keys are bound to a Customer ID and browser-generated device ID because web apps cannot read MAC addresses.

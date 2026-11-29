@@ -58,17 +58,20 @@ export const loadRemoteConfig = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "no-store");
     try {
-      const { row } = await resolveCustomerScope(data, true, false);
+      const { row, owner } = await resolveCustomerScope(data, true, false);
+      const { rememberCustomerSetup } = await import("./customer-setup.server");
+      await rememberCustomerSetup({ ...owner, deviceId: data.deviceId, passwordHash: row.password_hash }, process.env["CUSTOMER_SETUP_SESSION_SECRET"] || "");
       return {
         ok: true as const,
         config: JSON.stringify(row.config ?? {}),
         pushUrl: MT5_RECEIVER,
         hasPushKey: Boolean(process.env["METATRADER_LINK_KEY"]),
         backendKey: Boolean(process.env["METATRADER_LINK_KEY"]),
+        hasPairing: Boolean(row.connection_token),
         error: "",
       };
     } catch (error) {
-      return { ok: false as const, config: null, pushUrl: "", hasPushKey: false, backendKey: false, error: message(error, "Check your password and license") };
+      return { ok: false as const, config: null, pushUrl: "", hasPushKey: false, backendKey: false, hasPairing: false, error: message(error, "Check your password and license") };
     }
   });
 
@@ -181,7 +184,20 @@ export const changePassword = createServerFn({ method: "POST" })
     try {
       const { db, owner, row } = await resolveCustomerScope(data);
       const { sha } = await import("./license.server");
-      const { error } = await db.from("controller_state").update({ password_hash: await sha(data.next) }).eq("id", row.id).eq("tenant_id", owner.tenantId);
+      const passwordHash = await sha(data.next);
+      const { error } = await db.from("controller_state").update({ password_hash: passwordHash }).eq("id", row.id).eq("tenant_id", owner.tenantId);
+      if (!error) {
+        const { rememberCustomerSetup } = await import("./customer-setup.server");
+        await rememberCustomerSetup({ ...owner, deviceId: data.deviceId, passwordHash }, process.env["CUSTOMER_SETUP_SESSION_SECRET"] || "");
+      }
       return { ok: !error };
     } catch { return { ok: false as const }; }
   });
+
+// Only clears this browser's customer session; it grants no access and never touches manager authorization.
+export const lockCustomerSetup = createServerFn({ method: "POST" }).handler(async () => {
+  setResponseHeader("Cache-Control", "no-store");
+  const { forgetCustomerSetup } = await import("./customer-setup.server");
+  await forgetCustomerSetup(process.env["CUSTOMER_SETUP_SESSION_SECRET"] || "");
+  return { ok: true as const };
+});

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   authorize: vi.fn(),
+  session: vi.fn(),
   defaultReads: { count: 0 },
   rows: [
     { id: "customer:tenant-A", tenant_id: "tenant-A", license_id: "license-A", config: { simTheme: "dark", customerId: "CUS-A" }, password_hash: "hash:pw", updated_at: "2026-11-29T00:00:00.000Z", push_url: "https://metatraderrr.lovable.app/api/public/remote-config", push_key: "", connection_token: "token-A" },
@@ -9,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/license.server", () => ({ authorizeCustomer: mocks.authorize, sha: async (value: string) => `hash:${value}` }));
+vi.mock("@tanstack/react-start/server", () => ({ getSession: mocks.session }));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
     from: () => ({
@@ -26,6 +28,8 @@ import { resolveCustomerScope } from "@/lib/customer-scope.server";
 
 const request = (customerId: string) => ({ key: `key-${customerId}`, customerId, deviceId: `device-${customerId}`, password: "pw" });
 beforeEach(() => {
+  vi.stubEnv("CUSTOMER_SETUP_SESSION_SECRET", "test-only-setup-secret-with-at-least-32-characters");
+  mocks.session.mockResolvedValue({ data: {} });
   mocks.defaultReads.count = 0;
   mocks.authorize.mockImplementation(({ customerId }: { customerId: string }) => Promise.resolve({ customerId, tenantId: `tenant-${customerId}`, licenseId: `license-${customerId}` }));
 });
@@ -41,16 +45,20 @@ describe("server-resolved customer scope", () => {
     expect(mocks.defaultReads.count).toBe(0);
   });
   it("rejects a missing customer token without reading the default row", async () => {
-    mocks.rows[0]!.connection_token = "";
+    const row = mocks.rows[0];
+    if (!row) throw new Error("Missing customer fixture");
+    row.connection_token = "";
     await expect(resolveCustomerScope(request("A"))).rejects.toThrow("pairing is missing");
     expect(mocks.defaultReads.count).toBe(0);
-    mocks.rows[0]!.connection_token = "token-A";
+    row.connection_token = "token-A";
   });
   it("allows config loading before pairing without allowing MT5 access", async () => {
-    mocks.rows[0]!.connection_token = "";
+    const row = mocks.rows[0];
+    if (!row) throw new Error("Missing customer fixture");
+    row.connection_token = "";
     await expect(resolveCustomerScope(request("A"), false, false)).resolves.toMatchObject({ row: { id: "customer:tenant-A", connection_token: "" } });
     await expect(resolveCustomerScope(request("A"))).rejects.toThrow("pairing is missing");
-    mocks.rows[0]!.connection_token = "token-A";
+    row.connection_token = "token-A";
   });
   it("rejects a wrong password for only the resolved customer", async () => {
     await expect(resolveCustomerScope({ ...request("A"), password: "wrong" })).rejects.toThrow("Wrong controller password");
@@ -60,5 +68,12 @@ describe("server-resolved customer scope", () => {
     mocks.authorize.mockRejectedValueOnce(new Error("This license is not active. Contact admin."));
     await expect(resolveCustomerScope(request("A"))).rejects.toThrow("not active");
     expect(mocks.defaultReads.count).toBe(0);
+  });
+  it("restores remembered access only after current license verification", async () => {
+    mocks.session.mockResolvedValue({ data: { customerId: "A", tenantId: "tenant-A", licenseId: "license-A", deviceId: "device-A", passwordHash: "hash:pw" } });
+    await expect(resolveCustomerScope({ ...request("A"), password: "" })).resolves.toMatchObject({ row: { connection_token: "token-A", config: { simTheme: "dark" } } });
+    await expect(resolveCustomerScope({ ...request("B"), password: "" })).rejects.toThrow("Unlock this customer once");
+    mocks.authorize.mockRejectedValueOnce(new Error("License suspended"));
+    await expect(resolveCustomerScope({ ...request("A"), password: "" })).rejects.toThrow("License suspended");
   });
 });

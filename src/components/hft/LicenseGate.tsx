@@ -38,9 +38,10 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
   }
 
   useEffect(() => {
-    hardwareDeviceId().then((d) => {
+    const saved = customerLicense.get();
+    const device = saved.deviceId ? Promise.resolve(saved.deviceId) : hardwareDeviceId();
+    device.then((d) => {
       setDev(d);
-      const saved = customerLicense.get();
       setKey(saved.key); setCid(saved.customerId);
       if (saved.key && saved.customerId) void check(saved.key, saved.customerId, d);
       else setState("locked");

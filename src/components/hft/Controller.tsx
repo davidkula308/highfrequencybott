@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { SYMBOLS, BROKERS } from "@/lib/symbols";
 import { useConfig, addHistory, hydrateConfig, resetControllerSession, sessionPassword, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
 import { customerLicense, customerId } from "@/lib/customer-id";
-import { loadRemoteConfig, changePassword } from "@/lib/sync.functions";
+import { loadRemoteConfig, changePassword, lockCustomerSetup } from "@/lib/sync.functions";
 import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
 import logo from "@/assets/logo.png";
@@ -51,10 +51,13 @@ export function Controller() {
   const sym = SYMBOLS.find((s) => s.code === cfg.symbol) ?? { code: cfg.symbol, digits: 2, pip: 0.01, contract: 100 };
   const [locked, setLocked] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
+  const [restoring, setRestoring] = useState(true);
+  const [pairingSaved, setPairingSaved] = useState(false);
   const [licOpen, setLicOpen] = useState(false);
   const sync = useSyncStatus();
   const loadFn = useServerFn(loadRemoteConfig);
   const changeFn = useServerFn(changePassword);
+  const lockFn = useServerFn(lockCustomerSetup);
   const [unlockPw, setUnlockPw] = useState("");
   const [newPw, setNewPw] = useState("");
   const [amount, setAmount] = useState("");
@@ -77,6 +80,22 @@ export function Controller() {
   const stoppingForGrowth = useRef(false);
 
   useEffect(() => { if (ready) setDraft(cfg); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    let cancelled = false;
+    const restore = async () => {
+      try {
+        const result = await loadFn({ data: { ...customerLicense.get(), password: "" } });
+        if (cancelled || !result.ok) return;
+        const remote = JSON.parse(result.config || "{}") as Partial<Config>;
+        hydrateConfig(remote); setDraft((d) => ({ ...d, ...remote }));
+        sessionPassword.set(""); setPairingSaved(result.hasPairing); setLocked(false);
+      } catch { /* Keep the unlock form available; never discard saved configuration or pairing. */ }
+      finally { if (!cancelled) setRestoring(false); }
+    };
+    void restore();
+    return () => { cancelled = true; };
+  }, [loadFn]);
 
   async function command(patch: Partial<Config>, message: string) {
     setCommands((n) => n + 1);
@@ -114,6 +133,8 @@ export function Controller() {
 
   const statusTone = actualRunning ? "border-primary bg-primary-soft text-primary" : "border-success bg-success-soft text-success";
 
+  if (restoring) return <div className="flex min-h-screen items-center justify-center text-muted-foreground" role="status">Restoring your setup…</div>;
+
   if (locked) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
@@ -125,7 +146,7 @@ export function Controller() {
             sessionPassword.set(unlockPw);
             const remote = JSON.parse(r.config || "{}") as Partial<Config>;
             if (Object.keys(remote).length) { hydrateConfig(remote); setDraft((d) => ({ ...d, ...remote })); }
-            setLocked(false); setUnlockPw("");
+            setPairingSaved(r.hasPairing); setLocked(false); setUnlockPw("");
           } catch { toast.error("Could not reach the server"); } finally { setUnlocking(false); }
         }}>
           <img src={logo} alt="" className="mx-auto h-16 w-16 rounded-2xl" />
@@ -154,7 +175,12 @@ export function Controller() {
           <button className="chip border-primary bg-primary-soft text-primary" onClick={() => document.getElementById("ota")?.scrollIntoView({ behavior: "smooth" })}>⬇️ Pull OTA</button>
           <span className={`chip text-sm ${sync === "error" ? "border-destructive text-destructive" : "text-muted-foreground"}`}>{sync === "saving" ? "⏳ Sending…" : sync === "error" ? "⚠️ Not acknowledged" : sync === "saved" ? "☁️ MT5 acknowledged" : "☁️ Awaiting delivery"}</span>
           <span className="chip font-mono text-sm">{customerId.get()}</span>
-          <button className="chip" onClick={() => { resetControllerSession(); setLocked(true); }}>🔒 Lock</button>
+          <Button variant="outline" disabled={unlocking} onClick={async () => {
+            setUnlocking(true);
+            try { await lockFn(); resetControllerSession(); setLocked(true); }
+            catch { toast.error("Could not clear saved access. Check your connection and retry."); }
+            finally { setUnlocking(false); }
+          }}>🔒 Lock</Button>
         </div>
       </section>
 
@@ -364,7 +390,7 @@ export function Controller() {
       </section>
       {licOpen && <LicenseManager onClose={() => setLicOpen(false)} />}
 
-      <SimulatorLink />
+      <SimulatorLink saved={pairingSaved} />
 
       <section id="ota" className="panel">
         <div className="flex flex-wrap items-center gap-2">

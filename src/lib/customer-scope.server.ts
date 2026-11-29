@@ -3,7 +3,7 @@ import type { Tables } from "@/integrations/supabase/types";
 import { licenseCredentialsSchema } from "./customer-license";
 import { MT5_RECEIVER } from "./mt5-contract";
 
-export const customerRequestSchema = licenseCredentialsSchema.extend({ password: z.string().min(1).max(100) });
+export const customerRequestSchema = licenseCredentialsSchema.extend({ password: z.string().max(100).default("") });
 export type CustomerRequest = z.infer<typeof customerRequestSchema>;
 export type ControllerRow = Tables<"controller_state">;
 
@@ -60,6 +60,12 @@ export async function resolveCustomerScope(data: CustomerRequest, create = false
   if (requirePairing && !row.connection_token) {
     throw new Error("MT5 account pairing is missing. Pair this customer with a one-time MT5 link code.");
   }
-  if (row.password_hash !== await sha(data.password)) throw new Error("Wrong controller password");
+  if (data.password) {
+    if (row.password_hash !== await sha(data.password)) throw new Error("Wrong controller password");
+  } else {
+    const { hasRememberedSetup } = await import("./customer-setup.server");
+    const remembered = await hasRememberedSetup({ ...owner, deviceId: data.deviceId, passwordHash: row.password_hash }, process.env["CUSTOMER_SETUP_SESSION_SECRET"] || "");
+    if (!remembered) throw new Error("Unlock this customer once to save the setup");
+  }
   return { db, owner, row: row as ControllerRow };
 }

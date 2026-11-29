@@ -1,5 +1,11 @@
 # Customer-scoped MT5 contract
 
+## One-time customer setup
+- [x] Automatically restore server-verified customer access with a dedicated encrypted HttpOnly cookie, never a permanently stored controller password; renew saved access on successful load and clear it on explicit Lock.
+- [x] Preserve the saved installation ID, load the customer's saved configuration, and show the existing server-side MT5 pairing without repeating link-code setup; keep manager access temporary.
+- [x] Test remembered access, customer/device/license/tenant/password-hash separation, explicit locking, license rejection, restored settings, and no automatic trade submission. All 69 tests and the build pass.
+- [ ] Verify reopen on the user's activated, paired device after publication; no activated customer session is available in this sandbox.
+
 ## APK installation and updates
 - [x] Verify the existing APK and expose Install APK before activation as well as inside the controller.
 - [x] Embed the supplied image as the Android launcher icon and sign APK 1.0.1 (version code 2) with the unchanged signing identity; verify v2/v3 signatures, package alignment, matching decoded launcher pixels, and unchanged published app link.

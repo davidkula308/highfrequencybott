@@ -4,7 +4,7 @@ import { submissionConfig } from "@/lib/mt5-contract";
 
 const mocks = vi.hoisted(() => ({ resolve: vi.fn(), request: vi.fn(), update: vi.fn() }));
 vi.mock("@tanstack/react-start", () => ({
-  createServerFn: () => ({ inputValidator: () => ({ handler: (fn: unknown) => fn }) }),
+  createServerFn: () => ({ handler: (fn: unknown) => fn, inputValidator: () => ({ handler: (fn: unknown) => fn }) }),
 }));
 vi.mock("@tanstack/react-start/server", () => ({ setResponseHeader: vi.fn() }));
 vi.mock("@/lib/customer-scope.server", () => ({
