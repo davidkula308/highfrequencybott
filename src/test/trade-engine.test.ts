@@ -2,9 +2,9 @@ import { describe, it, expect } from "vitest";
 import { isWinner, pickSide } from "@/lib/trade-engine";
 
 describe("trade rules", () => {
-  it("4W:1L makes exactly 1 loser per 5 trades", () => {
-    const r = [0, 1, 2, 3, 4].map((i) => isWinner("winlose", "both", i));
-    expect(r.filter((x) => !x).length).toBe(1);
+  it("3W:1L makes exactly 1 loser in every 4 trades, never two losses in a row", () => {
+    const r = Array.from({ length: 12 }, (_, i) => isWinner("winlose", "both", i));
+    expect(r).toEqual([true, true, true, false, true, true, true, false, true, true, true, false]);
   });
   it("100% win never loses", () => {
     expect([0, 1, 2, 3, 4].every((i) => isWinner("win", "both", i))).toBe(true);

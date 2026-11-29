@@ -10,9 +10,9 @@ export function pickSide(mode: Config["execMode"], lastMove: number): "BUY" | "S
   return Math.random() < 0.5 ? "BUY" : "SELL";
 }
 
-/** 4W:1L means exactly one loser in every block of 5 trades (the 5th). */
+/** 3W:1L means exactly one loser in every block of 4 trades (the 4th), so losses never come back to back. */
 export function isWinner(outcome: Config["outcome"], mode: Config["execMode"], tradeIndex: number) {
-  if (outcome === "winlose" || mode === "winlose") return tradeIndex % 5 !== 4;
+  if (outcome === "winlose" || mode === "winlose") return tradeIndex % 4 !== 3;
   return true;
 }
 

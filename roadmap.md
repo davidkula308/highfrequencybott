@@ -50,3 +50,7 @@
 - [x] Cause: a positive History Swap/Commission (e.g. 2) was sent as a per-trade credit; MT5 subtracts it from each trade's price move, so winners displayed as losses. HFT now sends swap/commission as charges only (zero or negative); 71 tests pass.
 - [ ] MT5 project still forces 2 small losses in every 8 remote trades (`tradeWins`) regardless of the 100% win setting; needs a change in the MT5 project.
 - [ ] User to save account settings once after publishing so MT5 receives the corrected swap, then confirm trades close in profit.
+
+## 3 wins : 1 small loss pattern
+- [x] HFT's WIN & LOSE option is now 3W:1L (one loser per 4 trades, never back to back); 71 tests pass.
+- [ ] MT5 project decides the real closes for both remote and admin trades; it needs the matching 3W:1L small-loss rule there.

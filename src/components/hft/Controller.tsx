@@ -201,13 +201,13 @@ export function Controller() {
           <Opt on={cfg.execMode === "sell"} title="SELL ONLY" sub="Spread-tight above Ask" onClick={() => live1("execMode", "sell")} />
           <Opt on={cfg.execMode === "both"} title="BOTH SIDES" sub="Random Buy or Sell" onClick={() => live1("execMode", "both")} />
           <Opt on={cfg.execMode === "candle"} title="AUTO CANDLE" sub="Match green/red bar" onClick={() => live1("execMode", "candle")} />
-          <div className="col-span-2"><Opt on={cfg.execMode === "winlose"} title="WIN & LOSE (4W : 1L)" sub="4 Wins & 1 Negative Loss in every 5 trades (Realistic Net Profit)" onClick={() => live1("execMode", "winlose")} /></div>
+          <div className="col-span-2"><Opt on={cfg.execMode === "winlose"} title="WIN & LOSE (3W : 1L)" sub="3 Wins then 1 small Loss in every 4 trades (Realistic Net Profit)" onClick={() => live1("execMode", "winlose")} /></div>
         </div>
 
         <Label>Bot Outcome Realism (Win / Loss Ratio)</Label>
         <div className="grid grid-cols-2 gap-2">
           <Opt on={cfg.outcome === "win"} title="100% WIN ONLY" sub="Every trade closes in blue profit" onClick={() => live1("outcome", "win")} />
-          <Opt on={cfg.outcome === "winlose"} title="WIN & LOSE (4W : 1L)" sub="1 in every 5 trades closes negative" onClick={() => live1("outcome", "winlose")} />
+          <Opt on={cfg.outcome === "winlose"} title="WIN & LOSE (3W : 1L)" sub="3 wins, then 1 small loss in every 4 trades" onClick={() => live1("outcome", "winlose")} />
         </div>
 
         <Label>Instrument Symbol</Label>
