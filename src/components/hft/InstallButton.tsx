@@ -3,6 +3,7 @@ import { Download, RefreshCw, Smartphone, Globe } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { APK_FILENAME, APK_PATH, fetchLatestApk, onlineUpdateUrl } from "@/lib/apk-updates";
+import appIcon from "@/assets/mt5-app-icon.png.asset.json";
 
 type BIPEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 
@@ -47,7 +48,7 @@ export function InstallButton() {
   const ios = typeof navigator !== "undefined" && /iphone|ipad|ipod/i.test(navigator.userAgent);
   return (
     <section aria-label="App installation and updates" className="w-full space-y-3 border-t border-border py-6 text-center">
-      <img src="/icon-192.png" alt="" className="mx-auto h-16 w-16 rounded-2xl" />
+      <img src={appIcon.url} alt="" className="mx-auto h-16 w-16 rounded-2xl" />
       <div className="mt-2 text-lg font-bold">Get the app</div>
       <Button type="button" variant="secondary" className="h-auto w-full whitespace-normal py-3" onClick={async () => {
         if (evt) { await evt.prompt(); const c = await evt.userChoice; if (c.outcome === "accepted") setEvt(null); return; }

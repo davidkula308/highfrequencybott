@@ -2,10 +2,14 @@
 
 ## APK installation and updates
 - [x] Verify the existing APK and expose Install APK before activation as well as inside the controller.
-- [ ] Embed the current settings image as the Android launcher icon; blocked on the user's upload of the exact settings image. Existing signing files were located, not changed.
+- [x] Embed the supplied image as the Android launcher icon and sign APK 1.0.1 (version code 2) with the unchanged signing identity; verify v2/v3 signatures, package alignment, matching decoded launcher pixels, and unchanged published app link.
 - [x] Add Fetch Updates with uncached APK retrieval and a link to the latest published online app; preserve activation and customer storage.
-- [x] Browser-verify the real 2,565,902-byte APK download, online-update destination, missing-file error, and desktop/mobile layout; seven targeted tests pass with no browser runtime errors.
+- [x] Browser-verify the latest 2,771,526-byte signed APK download, online-update destination, missing-file error, uploaded-icon display, and desktop/mobile layout with no runtime errors.
 - [ ] Verify installation and updates on an Android device after publication; no Android device is available in this sandbox.
+
+## License-manager access
+- [x] Never persist license-manager access; clear the identifier, authorization, license records and replacement identifier on close, pagehide or backgrounding, requiring fresh entry on return/reopen/reload.
+- [x] Test that backgrounded requests cannot restore access and server rejection clears manager authorization; browser-check clear input on pagehide, reopen and reload. All 58 automated tests and the build pass.
 
 ## Balance and trade delivery repair
 - [x] Trace explicit balance changes through HFT and the MT5 receiver contract.

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { manageLicenses } from "@/lib/license.functions";
@@ -20,21 +20,49 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
   const [filter, setFilter] = useState("all");
   const [showId, setShowId] = useState(false);
   const [newIdent, setNewIdent] = useState("");
+  const generation = useRef(0);
+  const mounted = useRef(false);
+
+  const lock = useCallback(() => {
+    generation.current += 1;
+    setIdent(""); setAuthed(""); setNewIdent(""); setShowId(false);
+    setList([]); setBusy(false); setLabel(""); setExistingCustomer("");
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    const hide = () => { if (document.visibilityState === "hidden") lock(); };
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", lock);
+    return () => {
+      mounted.current = false; generation.current += 1;
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", lock);
+    };
+  }, [lock]);
+
+  const close = () => { lock(); onClose(); };
 
   async function run(action: object, id = authed) {
+    const requestGeneration = generation.current;
+    if (!id || document.visibilityState === "hidden") return false;
     setBusy(true);
     try {
       const r = await fn({ data: { identifier: id, action: JSON.stringify(action) } });
-      if (!r.ok) { toast.error(r.error); return false; }
+      if (!mounted.current || requestGeneration !== generation.current) return false;
+      if (!r.ok) { lock(); toast.error(r.error); return false; }
       setList(JSON.parse(r.licenses)); return true;
-    } catch { toast.error("Could not reach the server"); return false; } finally { setBusy(false); }
+    } catch {
+      if (mounted.current && requestGeneration === generation.current) toast.error("Could not reach the server");
+      return false;
+    } finally { if (mounted.current && requestGeneration === generation.current) setBusy(false); }
   }
 
   if (!authed) return (
-    <Shell onClose={onClose}>
-      <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); if (await run({ op: "list" }, ident)) setAuthed(ident); }}>
+    <Shell onClose={close}>
+      <form className="space-y-3" autoComplete="off" onSubmit={async (e) => { e.preventDefault(); if (await run({ op: "list" }, ident)) { setAuthed(ident); setIdent(""); } }}>
         <div className="font-bold">Enter license manager identifier</div>
-        <input type="password" className="field" value={ident} onChange={(e) => setIdent(e.target.value)} autoFocus autoComplete="off" />
+        <input aria-label="License manager identifier" type="password" className="field" value={ident} onChange={(e) => setIdent(e.target.value)} autoFocus autoComplete="off" />
         <button className="btn-primary w-full py-3" disabled={busy}>{busy ? "Checking…" : "Open"}</button>
       </form>
     </Shell>
@@ -45,7 +73,7 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
   const state = (l: Lic) => l.status !== "active" ? l.status : l.expires_at && new Date(l.expires_at) < new Date() ? "expired" : "active";
 
   return (
-    <Shell onClose={onClose}>
+    <Shell onClose={close}>
       <div className="space-y-2 rounded-xl border border-border p-3">
         <div className="font-bold">➕ Generate license key</div>
         <input className="field" placeholder="Customer name / note" value={label} onChange={(e) => setLabel(e.target.value)} />
@@ -105,7 +133,7 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
         </div>
         {showId && <code className="block font-mono">{authed}</code>}
         <div className="flex gap-2">
-          <input type="password" className="field" placeholder="New identifier" value={newIdent} onChange={(e) => setNewIdent(e.target.value)} />
+          <input type="password" className="field" placeholder="New identifier" value={newIdent} onChange={(e) => setNewIdent(e.target.value)} autoComplete="off" />
           <button className="chip shrink-0" onClick={async () => { if (await run({ op: "changeIdentifier", next: newIdent })) { setAuthed(newIdent); setNewIdent(""); toast.success("Identifier changed"); } }}>Change</button>
         </div>
       </div>
