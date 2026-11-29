@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Config } from "./controller-store";
 
 export const MT5_RECEIVER = "https://metatraderrr.lovable.app/api/public/remote-config";
+export const MT5_PAIRING = "https://metatraderrr.lovable.app/api/public/account-pairing";
 export const ACCOUNT_EDIT_FIELDS = ["balance", "charge", "historyDeposit"] as const;
 export type AccountEdits = Pick<Config, typeof ACCOUNT_EDIT_FIELDS[number]>;
 

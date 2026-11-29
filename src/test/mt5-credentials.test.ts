@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { receiverCredentials, receiverRequest } from "@/lib/mt5.server";
-import { MT5_RECEIVER } from "@/lib/mt5-contract";
+import { pairingRequest, receiverCredentials, receiverRequest } from "@/lib/mt5.server";
+import { MT5_PAIRING, MT5_RECEIVER } from "@/lib/mt5-contract";
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe("server-only customer MT5 credentials", () => {
@@ -35,5 +35,23 @@ describe("server-only customer MT5 credentials", () => {
       body: '{"botRunning":true,"lot":0.03,"continuity":"continuous","profitMin":0.6,"profitMax":1.6,"updatedAt":"2026-11-29T06:00:00.000Z"}',
       headers: expect.objectContaining({ Authorization: "Bearer test-service-key", "X-Account-Token": "customer-A-token" }),
     }));
+  });
+  it("redeems only a Remote link code at the fixed MT5 pairing route", async () => {
+    vi.stubEnv("METATRADER_LINK_KEY", "test-service-key");
+    const fetch = vi.fn().mockResolvedValue(new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await pairingRequest("ONE-TIME-CODE");
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(MT5_PAIRING, expect.objectContaining({
+      method: "POST", redirect: "manual",
+      body: '{"target":"remote","code":"ONE-TIME-CODE"}',
+      headers: expect.objectContaining({ Authorization: "Bearer test-service-key" }),
+    }));
+  });
+  it("cannot redeem a pairing code without the backend service key", async () => {
+    vi.stubEnv("METATRADER_LINK_KEY", "");
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    await expect(pairingRequest("ONE-TIME-CODE")).resolves.toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

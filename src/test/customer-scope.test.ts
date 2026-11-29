@@ -46,6 +46,12 @@ describe("server-resolved customer scope", () => {
     expect(mocks.defaultReads.count).toBe(0);
     mocks.rows[0]!.connection_token = "token-A";
   });
+  it("allows config loading before pairing without allowing MT5 access", async () => {
+    mocks.rows[0]!.connection_token = "";
+    await expect(resolveCustomerScope(request("A"), false, false)).resolves.toMatchObject({ row: { id: "customer:tenant-A", connection_token: "" } });
+    await expect(resolveCustomerScope(request("A"))).rejects.toThrow("pairing is missing");
+    mocks.rows[0]!.connection_token = "token-A";
+  });
   it("rejects a wrong password for only the resolved customer", async () => {
     await expect(resolveCustomerScope({ ...request("A"), password: "wrong" })).rejects.toThrow("Wrong controller password");
     await expect(resolveCustomerScope(request("B"))).resolves.toMatchObject({ row: { id: "customer:tenant-B" } });

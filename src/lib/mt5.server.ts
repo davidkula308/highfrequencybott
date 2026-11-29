@@ -1,4 +1,4 @@
-import { MT5_RECEIVER } from "./mt5-contract";
+import { MT5_PAIRING, MT5_RECEIVER } from "./mt5-contract";
 
 export type CustomerConnection = { push_url: string; connection_token: string };
 
@@ -17,6 +17,19 @@ export async function receiverRequest(target: { url: string; key: string; accoun
       "X-Account-Token": target.accountToken,
     },
     ...(config === undefined ? {} : { body: JSON.stringify(config) }),
+    redirect: "manual",
+    signal: AbortSignal.timeout(8000),
+    cache: "no-store",
+  });
+}
+
+/** Redeems a short-lived customer link code; the returned account token stays server-side. */
+export async function pairingRequest(code: string, linkKey = process.env["METATRADER_LINK_KEY"] || "") {
+  if (!linkKey) return null;
+  return fetch(MT5_PAIRING, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${linkKey}` },
+    body: JSON.stringify({ target: "remote", code }),
     redirect: "manual",
     signal: AbortSignal.timeout(8000),
     cache: "no-store",

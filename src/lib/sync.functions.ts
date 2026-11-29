@@ -12,6 +12,20 @@ function message(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+function mt5Failure(response: Response, body: unknown) {
+  const code = record(body)["error"];
+  if (response.status === 401 && code === "customer_connection_required") return "MT5 customer pairing is missing or expired. Pair this customer again.";
+  if (response.status === 401) return "MT5 refused the connection key";
+  if (response.status === 403) return "MT5 rejected this customer's license, device or connection scope";
+  if (response.status === 404) return "MT5 customer pairing is unavailable. Update MT5 and try again.";
+  return "MT5 unavailable";
+}
+
+const pairingResponseSchema = z.object({
+  token: z.string().min(16).max(256),
+  accountId: z.string().max(100).optional(),
+});
+
 async function deliver(row: ControllerRow, settings: Record<string, unknown>): Promise<"sent" | "failed"> {
   try {
     const { receiverCredentials, receiverRequest } = await import("./mt5.server");
@@ -40,7 +54,7 @@ export const loadRemoteConfig = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     setResponseHeader("Cache-Control", "no-store");
     try {
-      const { row } = await resolveCustomerScope(data, true);
+      const { row } = await resolveCustomerScope(data, true, false);
       return {
         ok: true as const,
         config: JSON.stringify(row.config ?? {}),
@@ -90,13 +104,49 @@ export const readMT5State = createServerFn({ method: "POST" })
       const target = receiverCredentials(row);
       if (!target) return { ok: false as const, error: "MT5 account pairing is unavailable" };
       const response = await receiverRequest(target);
-      if (!response.ok) {
-        return { ok: false as const, error: response.status === 401 ? "MT5 refused the connection key" : response.status === 403 ? "MT5 does not recognise this customer pairing" : "MT5 unavailable" };
-      }
-      const state = mt5StateSchema.safeParse(await response.json());
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) return { ok: false as const, error: mt5Failure(response, body) };
+      const state = mt5StateSchema.safeParse(body);
       if (!state.success) return { ok: false as const, error: "MT5 returned an unsupported account format" };
       return { ok: true as const, state: state.data };
     } catch (error) { return { ok: false as const, error: message(error, "Connection lost — reconnecting") }; }
+  });
+
+export const pairMT5Customer = createServerFn({ method: "POST" })
+  .inputValidator((d) => customerRequestSchema.extend({ code: z.string().trim().min(6).max(64) }).parse(d))
+  .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "no-store");
+    try {
+      const { db, owner, row } = await resolveCustomerScope(data, true, false);
+      const { pairingRequest, receiverCredentials, receiverRequest } = await import("./mt5.server");
+      const response = await pairingRequest(data.code);
+      if (!response) return { ok: false as const, error: "The backend MT5 connection key is not configured" };
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const error = response.status === 404
+          ? "MT5 customer pairing is unavailable. Restore the MT5 pairing route and publish it."
+          : [400, 403, 410].includes(response.status)
+            ? "That MT5 link code is invalid, expired or already used. Generate a new Remote code."
+            : mt5Failure(response, body);
+        return { ok: false as const, error };
+      }
+      const pairing = pairingResponseSchema.safeParse(body);
+      if (!pairing.success) return { ok: false as const, error: "MT5 returned an unsupported pairing response" };
+      const { data: saved, error } = await db.from("controller_state")
+        .update({ connection_token: pairing.data.token })
+        .eq("id", row.id).eq("tenant_id", owner.tenantId).select("id");
+      if (error || !saved?.length) return { ok: false as const, error: "Could not save this customer's MT5 pairing" };
+
+      const target = receiverCredentials({ ...row, connection_token: pairing.data.token });
+      if (!target) return { ok: false as const, error: "MT5 account pairing is unavailable" };
+      const check = await receiverRequest(target);
+      const checkBody: unknown = await check.json().catch(() => null);
+      if (!check.ok) return { ok: false as const, error: mt5Failure(check, checkBody) };
+      if (!mt5StateSchema.safeParse(checkBody).success) return { ok: false as const, error: "MT5 returned an unsupported account format" };
+      return { ok: true as const };
+    } catch (error) {
+      return { ok: false as const, error: message(error, "Could not pair this customer with MT5") };
+    }
   });
 
 export const setPushTarget = createServerFn({ method: "POST" })
@@ -111,8 +161,12 @@ export const setPushTarget = createServerFn({ method: "POST" })
       if (!target) return { ok: false as const, test: "failed" as const, error: "MT5 account pairing is unavailable" };
       // Testing a connection is always a read, never a replay of a saved Start command.
       const response = await receiverRequest(target);
-      const valid = response.ok && mt5StateSchema.safeParse(await response.json()).success;
-      return { ok: true as const, test: valid ? "sent" as const : "failed" as const };
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) return { ok: false as const, test: "failed" as const, error: mt5Failure(response, body) };
+      const valid = mt5StateSchema.safeParse(body).success;
+      return valid
+        ? { ok: true as const, test: "sent" as const }
+        : { ok: false as const, test: "failed" as const, error: "MT5 returned an unsupported account format" };
     } catch (error) { return { ok: false as const, test: "failed" as const, error: message(error, "Connection unavailable") }; }
   });
 

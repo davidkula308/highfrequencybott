@@ -11,8 +11,12 @@
   - Browser-verified A/B activation, dark/light persistence, distinct rows/tokens, suspended-A rejection and active-B access; temporary test records were removed.
   - Unpaired temporary tokens were rejected by MT5 and no test trades were opened.
 - [x] Run the basic security check (no findings) and request publication of the verified build.
-- [ ] Confirm the published protected feed, then verify paired MT5 reads plus Start/overlap/Stop drainage/Close All with the user's activated device.
-  - Publication requested; the first live check still served the previous build, so deployment and the user's three-command check are pending.
+- [x] Re-establish the shared service-key handshake without exposing or rotating unrelated credentials.
+  - Live MT5 accepts the updated METATRADER_LINK_KEY value as the Bearer credential for its REMOTE_CONTROL_KEY check.
+- [ ] Restore customer-specific MT5 pairing and verify paired reads plus Start/overlap/Stop drainage/Close All with the user's activated device.
+  - MT5 currently returns customer_connection_required; its former /api/public/account-pairing route is absent (404), so the matching MT5 route must be restored before the final paired test.
+  - Added this app's server-only one-time-code redemption; the account token is saved only in the customer row and never returned to the browser.
+  - All 42 automated checks and the latest build pass. Live pairing remains blocked only by MT5's missing pairing route.
 
 ## Earlier verification
 

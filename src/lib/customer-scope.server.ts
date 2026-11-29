@@ -15,10 +15,6 @@ async function admin() {
   return supabaseAdmin;
 }
 
-function accountToken() {
-  return [...crypto.getRandomValues(new Uint8Array(32))].map((x) => x.toString(16).padStart(2, "0")).join("");
-}
-
 async function customerRow(db: Awaited<ReturnType<typeof admin>>, tenantId: string) {
   const { data, error } = await db.from("controller_state").select(rowColumns).eq("tenant_id", tenantId).maybeSingle();
   if (error) throw new Error("Customer settings unavailable");
@@ -26,7 +22,7 @@ async function customerRow(db: Awaited<ReturnType<typeof admin>>, tenantId: stri
 }
 
 /** Resolves a row only after the Customer ID, license and installation pass server verification. */
-export async function resolveCustomerScope(data: CustomerRequest, create = false) {
+export async function resolveCustomerScope(data: CustomerRequest, create = false, requirePairing = true) {
   const { authorizeCustomer, sha } = await import("./license.server");
   const owner = await authorizeCustomer(data);
   if (owner.customerId === OWNER_CUSTOMER_ID) {
@@ -48,7 +44,7 @@ export async function resolveCustomerScope(data: CustomerRequest, create = false
       password_hash: managerLock.password_hash,
       push_url: MT5_RECEIVER,
       push_key: "",
-      connection_token: accountToken(),
+      connection_token: "",
     });
     if (insertError) {
       // A concurrent activation may have created the same customer's row.
@@ -60,8 +56,9 @@ export async function resolveCustomerScope(data: CustomerRequest, create = false
 
   if (!row) throw new Error("Customer settings are not paired");
   if (row.id === "default" || row.tenant_id !== owner.tenantId) throw new Error("Customer pairing mismatch");
-  if (!row.connection_token || row.push_url !== MT5_RECEIVER) {
-    throw new Error("MT5 account pairing is missing. Ask admin to pair this customer.");
+  if (row.push_url !== MT5_RECEIVER) throw new Error("MT5 receiver pairing mismatch. Pair this customer again.");
+  if (requirePairing && !row.connection_token) {
+    throw new Error("MT5 account pairing is missing. Pair this customer with a one-time MT5 link code.");
   }
   if (row.password_hash !== await sha(data.password)) throw new Error("Wrong controller password");
   return { db, owner, row: row as ControllerRow };
