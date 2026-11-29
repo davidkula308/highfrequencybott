@@ -10,7 +10,9 @@
   - Passed 39 automated checks and a clean build.
   - Browser-verified A/B activation, dark/light persistence, distinct rows/tokens, suspended-A rejection and active-B access; temporary test records were removed.
   - Unpaired temporary tokens were rejected by MT5 and no test trades were opened.
-- [ ] Run the security check, publish, then verify paired MT5 reads plus Start/overlap/Stop drainage/Close All with the user's activated device.
+- [x] Run the basic security check (no findings) and request publication of the verified build.
+- [ ] Confirm the published protected feed, then verify paired MT5 reads plus Start/overlap/Stop drainage/Close All with the user's activated device.
+  - Publication requested; the first live check still served the previous build, so deployment and the user's three-command check are pending.
 
 ## Earlier verification
 
