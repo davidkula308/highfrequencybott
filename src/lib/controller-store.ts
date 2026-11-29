@@ -12,6 +12,7 @@ export type Outcome = "win" | "winlose";
 export type Config = {
   execMode: ExecMode;
   outcome: Outcome;
+  lossesPerGroup: number;
   symbol: string;
   lot: number;
   entryPips: number;
@@ -51,7 +52,7 @@ export type Config = {
 export type HistoryRow = { id: string; type: "deposit" | "withdrawal" | "reset"; amount: number; note: string; at: string };
 
 export const DEFAULT_CONFIG: Config = {
-  execMode: "both", outcome: "win", symbol: "XAUUSD", lot: 0.01, entryPips: 1.5, tradesPerWave: 6,
+  execMode: "both", outcome: "win", lossesPerGroup: 2, symbol: "XAUUSD", lot: 0.01, entryPips: 1.5, tradesPerWave: 6,
   cooldownSec: 5, holdSec: 20, groupIntervalSec: 3, profitMin: 0.6, profitMax: 1.6, startTime: "", continuity: "continuous", simTheme: "auto", ctrlTheme: "auto",
   logoText: "exness", logoBg: "#FFDE02", logoFg: "#000000", logoImage: "", accountName: "Abdul Hakim",
   company: "Exness Technologies Limited", login: "134683126", server: "Exness-MT5Real", email: "", phone: "",

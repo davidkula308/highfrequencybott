@@ -13,6 +13,7 @@ const theme = z.enum(["auto", "dark", "light"]);
 export const remoteSettingsSchema = z.object({
   execMode: z.enum(["buy", "sell", "both", "candle", "winlose"]).optional(),
   outcome: z.enum(["win", "winlose"]).optional(),
+  lossesPerGroup: z.number().int().min(1).max(5).optional(),
   symbol: z.string().min(1).max(100).optional(),
   lot: z.number().positive().max(100000).optional(),
   entryPips: z.number().nonnegative().max(100000).optional(),

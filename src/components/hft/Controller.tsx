@@ -11,7 +11,7 @@ import { loadRemoteConfig, changePassword, lockCustomerSetup } from "@/lib/sync.
 import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
 import logo from "@/assets/logo.png";
-import { growthReached } from "@/lib/trade-engine";
+import { growthReached, clampLosses } from "@/lib/trade-engine";
 import { LicenseManager } from "./LicenseManager";
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/,/g, " ");
@@ -48,6 +48,7 @@ function ThemePicker({ value, onChange, darkSub, lightSub }: { value: ThemeMode;
 
 export function Controller() {
   const { cfg, update, ready } = useConfig();
+  const losses = clampLosses(cfg.lossesPerGroup);
   const sym = SYMBOLS.find((s) => s.code === cfg.symbol) ?? { code: cfg.symbol, digits: 2, pip: 0.01, contract: 100 };
   const [locked, setLocked] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
@@ -201,13 +202,18 @@ export function Controller() {
           <Opt on={cfg.execMode === "sell"} title="SELL ONLY" sub="Spread-tight above Ask" onClick={() => live1("execMode", "sell")} />
           <Opt on={cfg.execMode === "both"} title="BOTH SIDES" sub="Random Buy or Sell" onClick={() => live1("execMode", "both")} />
           <Opt on={cfg.execMode === "candle"} title="AUTO CANDLE" sub="Match green/red bar" onClick={() => live1("execMode", "candle")} />
-          <div className="col-span-2"><Opt on={cfg.execMode === "winlose"} title="WIN & LOSE (3W : 1L)" sub="3 Wins then 1 small Loss in every 4 trades (Realistic Net Profit)" onClick={() => live1("execMode", "winlose")} /></div>
+          <div className="col-span-2"><Opt on={cfg.execMode === "winlose"} title={`WIN & LOSE (${6 - losses}W : ${losses}L)`} sub={`${losses} small ${losses === 1 ? "loss" : "losses"} in every 6 trades (Realistic Net Profit)`} onClick={() => live1("execMode", "winlose")} /></div>
         </div>
 
         <Label>Bot Outcome Realism (Win / Loss Ratio)</Label>
         <div className="grid grid-cols-2 gap-2">
           <Opt on={cfg.outcome === "win"} title="100% WIN ONLY" sub="Every trade closes in blue profit" onClick={() => live1("outcome", "win")} />
-          <Opt on={cfg.outcome === "winlose"} title="WIN & LOSE (3W : 1L)" sub="3 wins, then 1 small loss in every 4 trades" onClick={() => live1("outcome", "winlose")} />
+          <Opt on={cfg.outcome === "winlose"} title={`WIN & LOSE (${6 - losses}W : ${losses}L)`} sub={`${losses} small ${losses === 1 ? "loss" : "losses"} in every 6 trades`} onClick={() => live1("outcome", "winlose")} />
+        </div>
+
+        <Label>Losses in Every 6 Trades (WIN &amp; LOSE)</Label>
+        <div className="flex flex-wrap gap-2">
+          {[1, 2, 3, 4, 5].map((v) => <button key={v} aria-pressed={losses === v} aria-label={`${v} losses in every 6 trades`} className={`chip ${losses === v ? "border-primary bg-primary-soft text-primary" : ""}`} onClick={() => live1("lossesPerGroup", v)}>{v}</button>)}
         </div>
 
         <Label>Instrument Symbol</Label>

@@ -2,9 +2,17 @@ import { describe, it, expect } from "vitest";
 import { isWinner, pickSide } from "@/lib/trade-engine";
 
 describe("trade rules", () => {
-  it("3W:1L makes exactly 1 loser in every 4 trades, never two losses in a row", () => {
+  it("WIN & LOSE closes 2 losses in every group of 6 by default", () => {
     const r = Array.from({ length: 12 }, (_, i) => isWinner("winlose", "both", i));
-    expect(r).toEqual([true, true, true, false, true, true, true, false, true, true, true, false]);
+    expect(r).toEqual([true, true, false, true, true, false, true, true, false, true, true, false]);
+  });
+  it("the losses-per-group setting changes how many of each 6 trades lose", () => {
+    for (const losses of [1, 2, 3, 4, 5]) {
+      for (const start of [0, 6, 12]) {
+        const group = Array.from({ length: 6 }, (_, i) => isWinner("winlose", "both", start + i, losses));
+        expect(group.filter((win) => !win)).toHaveLength(losses);
+      }
+    }
   });
   it("100% win never loses", () => {
     expect([0, 1, 2, 3, 4].every((i) => isWinner("win", "both", i))).toBe(true);

@@ -10,10 +10,20 @@ export function pickSide(mode: Config["execMode"], lastMove: number): "BUY" | "S
   return Math.random() < 0.5 ? "BUY" : "SELL";
 }
 
-/** 3W:1L means exactly one loser in every block of 4 trades (the 4th), so losses never come back to back. */
-export function isWinner(outcome: Config["outcome"], mode: Config["execMode"], tradeIndex: number) {
-  if (outcome === "winlose" || mode === "winlose") return tradeIndex % 4 !== 3;
-  return true;
+/** Trades are judged in groups of this many. */
+export const LOSS_GROUP = 6;
+
+/** Keeps the chosen losses-per-group inside 1..5 so a group always has at least one win and one loss. */
+export function clampLosses(value: number) {
+  return Math.min(LOSS_GROUP - 1, Math.max(1, Math.round(Number.isFinite(value) ? value : 2)));
+}
+
+/** WIN & LOSE closes the chosen number of trades at a loss in every group of 6, spread evenly through the group. */
+export function isWinner(outcome: Config["outcome"], mode: Config["execMode"], tradeIndex: number, lossesPerGroup = 2) {
+  if (outcome !== "winlose" && mode !== "winlose") return true;
+  const losses = clampLosses(lossesPerGroup);
+  const slot = tradeIndex % LOSS_GROUP;
+  return Math.floor(((slot + 1) * losses) / LOSS_GROUP) === Math.floor((slot * losses) / LOSS_GROUP);
 }
 
 export function entryPrice(side: "BUY" | "SELL", live: number, pips: number, pip: number) {
