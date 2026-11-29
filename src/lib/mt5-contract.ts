@@ -59,7 +59,12 @@ export const configSubmissionSchema = remoteSettingsSchema.extend({
 /** Financial totals are commands only when explicitly edited, never a routine setting. */
 export function submissionConfig(config: Config, edits: Partial<AccountEdits> = {}, commands: Pick<Partial<Config>, "botRunning" | "closeAllNonce"> = {}) {
   const settings = Object.fromEntries(Object.entries(config).filter(([key]) => !["balance", "charge", "historyDeposit", "customerId", "botRunning", "closeAllNonce"].includes(key))) as Omit<Config, typeof ACCOUNT_EDIT_FIELDS[number] | "botRunning" | "closeAllNonce">;
-  return { ...settings, ...edits, ...commands };
+  return { ...settings, swap: tradeCharge(config.swap), commission: tradeCharge(config.commission), ...edits, ...commands };
+}
+
+/** MT5 subtracts per-trade swap/commission from each trade's price move, so a credit shows winning trades as losses; send charges only. */
+export function tradeCharge(value: number) {
+  return Number.isFinite(value) && value < 0 ? value : 0;
 }
 
 /** A transport acknowledgement alone does not prove an explicit account edit was applied. */

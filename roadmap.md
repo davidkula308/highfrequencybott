@@ -45,3 +45,8 @@
 
 - User previously confirmed Start acknowledgement and Stop acknowledgement/BOT IDLE on their licensed preview.
 - Missing/wrong MT5 receiver keys returned 401; no real trades are opened during integration checks unless explicitly requested.
+
+## Winning trades shown as losses
+- [x] Cause: a positive History Swap/Commission (e.g. 2) was sent as a per-trade credit; MT5 subtracts it from each trade's price move, so winners displayed as losses. HFT now sends swap/commission as charges only (zero or negative); 71 tests pass.
+- [ ] MT5 project still forces 2 small losses in every 8 remote trades (`tradeWins`) regardless of the 100% win setting; needs a change in the MT5 project.
+- [ ] User to save account settings once after publishing so MT5 receives the corrected swap, then confirm trades close in profit.

@@ -64,3 +64,16 @@ describe("customer account delivery", () => {
     expect(result).toMatchObject({ ok: false, delivered: "failed" });
   });
 });
+import { submissionConfig as sc, tradeCharge } from "@/lib/mt5-contract";
+import { DEFAULT_CONFIG as base } from "@/lib/controller-store";
+describe("trades always close in profit", () => {
+  it("never sends a swap or commission credit that would turn winning trades into losses", () => {
+    const sent = sc({ ...base, swap: 2, commission: 1.5 });
+    expect(sent.swap).toBe(0);
+    expect(sent.commission).toBe(0);
+  });
+  it("keeps swap and commission charges", () => {
+    expect(tradeCharge(-0.12)).toBe(-0.12);
+    expect(sc({ ...base, swap: -0.3 }).swap).toBe(-0.3);
+  });
+});

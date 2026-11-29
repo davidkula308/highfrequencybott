@@ -365,8 +365,8 @@ export function Controller() {
         <input className="field" type="number" value={draft.historyDeposit} onChange={(e) => set("historyDeposit", +e.target.value)} />
         <Label>History Swap / Commission</Label>
         <div className="grid grid-cols-2 gap-2">
-          <input className="field" type="number" value={draft.swap} onChange={(e) => set("swap", +e.target.value)} />
-          <input className="field" type="number" value={draft.commission} onChange={(e) => set("commission", +e.target.value)} />
+          <input className="field" type="number" value={draft.swap} max="0" aria-label="History swap" onChange={(e) => set("swap", Math.min(0, +e.target.value))} />
+          <input className="field" type="number" value={draft.commission} max="0" aria-label="History commission" onChange={(e) => set("commission", Math.min(0, +e.target.value))} />
         </div>
         <button className="btn-primary mt-4 w-full py-3" onClick={async () => {
           const { accountName, company, login, server, email, phone, balance, charge, historyDeposit, swap, commission, logoText, logoBg, logoFg, logoImage } = draft;

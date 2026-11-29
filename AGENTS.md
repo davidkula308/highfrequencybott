@@ -36,6 +36,8 @@ use the editor.
 - MT5 account/price/position readings use license-scoped server functions and a non-overlapping browser poll; financial totals are submitted only as explicit account edits, never fetched state, so local calculations cannot alter MT5 totals.
 - Every MT5 GET/POST uses the server-only METATRADER_LINK_KEY plus the resolved customer row's X-Account-Token; the receiver is fixed, redirects are forbidden, and neither credential nor response bodies are logged or returned to browsers.
 
+- Send per-trade swap/commission to MT5 only as charges (zero or negative): MT5 subtracts them from each trade's price move, so a credit displays winning trades as losses.
+
 - Installability is manifest-only (public/manifest.webmanifest, no service worker) so previews never cache stale builds.
 - APK downloads and update fetches use the same deployment's fixed package path, reject non-APK responses, and require a separate install click after fetching; native launcher icons require a rebuild with the existing signing identity.
 - Manager authorization stays in mounted component memory only; background/pagehide/close clears it and invalidates pending responses so a late request cannot restore access.
