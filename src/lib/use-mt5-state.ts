@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { readMT5State } from "./sync.functions";
 import { sessionPassword, observeRemoteVersion } from "./controller-store";
+import { customerLicense } from "./customer-id";
 import type { MT5State } from "./mt5-contract";
 
 export function useMT5State(enabled: boolean, active: boolean) {
@@ -17,7 +18,7 @@ export function useMT5State(enabled: boolean, active: boolean) {
     if (inFlight.current) return inFlight.current;
     const request = (async () => {
       try {
-        const result = await read({ data: { password: sessionPassword.get() } });
+        const result = await read({ data: { ...customerLicense.get(), password: sessionPassword.get() } });
         if (!mounted.current) return false;
         if (!result.ok) { setConnected(false); setError(result.error); return false; }
         setState(result.state); setConnected(true); setError("");

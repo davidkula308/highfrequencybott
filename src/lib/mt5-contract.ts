@@ -5,10 +5,59 @@ export const MT5_RECEIVER = "https://metatraderrr.lovable.app/api/public/remote-
 export const ACCOUNT_EDIT_FIELDS = ["balance", "charge", "historyDeposit"] as const;
 export type AccountEdits = Pick<Config, typeof ACCOUNT_EDIT_FIELDS[number]>;
 
+const finite = z.number().finite();
+const theme = z.enum(["auto", "dark", "light"]);
+
+/** Explicit controller settings only; authoritative balances and positions always come from MT5. */
+export const remoteSettingsSchema = z.object({
+  execMode: z.enum(["buy", "sell", "both", "candle", "winlose"]).optional(),
+  outcome: z.enum(["win", "winlose"]).optional(),
+  symbol: z.string().min(1).max(100).optional(),
+  lot: z.number().positive().max(100000).optional(),
+  entryPips: z.number().nonnegative().max(100000).optional(),
+  tradesPerWave: z.number().int().min(1).max(100).optional(),
+  cooldownSec: z.number().nonnegative().max(86400).optional(),
+  holdSec: z.number().positive().max(86400).optional(),
+  groupIntervalSec: z.number().nonnegative().max(3600).optional(),
+  profitMin: z.number().nonnegative().max(1000000).optional(),
+  profitMax: z.number().nonnegative().max(1000000).optional(),
+  startTime: z.string().max(20).optional(),
+  continuity: z.enum(["single", "continuous"]).optional(),
+  simTheme: theme.optional(),
+  ctrlTheme: theme.optional(),
+  logoText: z.string().max(200).optional(),
+  logoBg: z.string().max(100).optional(),
+  logoFg: z.string().max(100).optional(),
+  logoImage: z.string().max(700000).optional(),
+  accountName: z.string().max(200).optional(),
+  company: z.string().max(200).optional(),
+  login: z.string().max(100).optional(),
+  server: z.string().max(200).optional(),
+  email: z.string().max(200).optional(),
+  phone: z.string().max(100).optional(),
+  balance: finite.optional(),
+  charge: finite.optional(),
+  historyDeposit: finite.optional(),
+  swap: finite.optional(),
+  commission: finite.optional(),
+  botRunning: z.boolean().optional(),
+  growthTarget: z.number().nonnegative().max(1000000000).optional(),
+  growthBase: finite.optional(),
+  closeAllNonce: z.number().int().nonnegative().optional(),
+  version: z.number().int().positive().optional(),
+  updatedAt: z.string().datetime().optional(),
+}).strict();
+
+export const configSubmissionSchema = remoteSettingsSchema.extend({
+  version: z.number().int().positive(),
+  updatedAt: z.string().datetime(),
+}).refine((value) => value.profitMin === undefined || value.profitMax === undefined || value.profitMax >= value.profitMin, {
+  message: "Maximum profit must not be below minimum profit",
+});
+
 /** Financial totals are commands only when explicitly edited, never a routine setting. */
 export function submissionConfig(config: Config, edits: Partial<AccountEdits> = {}) {
-  const { balance, charge, historyDeposit, ctrlTheme, ...settings } = config;
-  void balance; void charge; void historyDeposit; void ctrlTheme;
+  const settings = Object.fromEntries(Object.entries(config).filter(([key]) => !["balance", "charge", "historyDeposit", "customerId"].includes(key))) as Omit<Config, typeof ACCOUNT_EDIT_FIELDS[number]>;
   return { ...settings, ...edits };
 }
 
@@ -21,11 +70,22 @@ export function startSettings(config: Config, draft: Config, balance: number) {
     groupIntervalSec: Math.max(0, draft.groupIntervalSec),
     profitMin: Math.max(0, draft.profitMin), profitMax: Math.max(draft.profitMin, draft.profitMax),
     entryPips: Math.max(0, draft.entryPips), growthTarget: Math.max(0, draft.growthTarget),
-    continuity: config.continuity,
+    continuity: config.continuity, simTheme: config.simTheme,
   } satisfies Partial<Config>;
 }
 
-const finite = z.number().finite();
+export function nextRevision(previous: Record<string, unknown>, submittedVersion: number) {
+  const prior = previous["version"];
+  return Math.max(submittedVersion, (typeof prior === "number" && Number.isFinite(prior) ? Math.floor(prior) : 0) + 1);
+}
+
+/** updatedAt, not a restartable integer counter, determines whether a write is stale. */
+export function isStaleSubmission(previous: Record<string, unknown>, updatedAt: string) {
+  if (typeof previous["updatedAt"] !== "string") return false;
+  const previousTime = Date.parse(previous["updatedAt"]);
+  return Number.isFinite(previousTime) && Date.parse(updatedAt) <= previousTime;
+}
+
 const positionSchema = z.object({
   ticket: z.union([z.string(), finite]), symbol: z.string(),
   type: z.enum(["buy", "sell", "BUY", "SELL"]), volume: finite,

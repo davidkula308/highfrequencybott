@@ -2,6 +2,8 @@ import { useEffect, useState, useCallback } from "react";
 import { pushRemoteConfig } from "./sync.functions";
 import { DeliveryQueue } from "./delivery-queue";
 import { submissionConfig, ACCOUNT_EDIT_FIELDS, type AccountEdits } from "./mt5-contract";
+import { customerId, customerLicense } from "./customer-id";
+import { customerStorageKey, type LicenseCredentials } from "./customer-license";
 
 export type ThemeMode = "auto" | "dark" | "light";
 export type ExecMode = "buy" | "sell" | "both" | "candle" | "winlose";
@@ -57,16 +59,24 @@ export const DEFAULT_CONFIG: Config = {
   updatedAt: new Date(0).toISOString(),
 };
 
-const KEY = "hfcb.config.v1";
-const HKEY = "hfcb.history.v1";
 const listeners = new Set<() => void>();
 let current: Config | null = null;
+let currentCustomer = "";
 
+function storedConfig(id: string): Partial<Config> {
+  if (!id) return {};
+  try { return JSON.parse(localStorage.getItem(customerStorageKey("config", id)) || "{}") as Partial<Config>; }
+  catch { return {}; }
+}
 function load(): Config {
-  if (current) return current;
-  try { current = { ...DEFAULT_CONFIG, ...JSON.parse(localStorage.getItem(KEY) || "{}") }; }
-  catch { current = { ...DEFAULT_CONFIG }; }
-  return current ?? { ...DEFAULT_CONFIG };
+  const id = customerId.get();
+  if (current && currentCustomer === id) return current;
+  currentCustomer = id;
+  current = { ...DEFAULT_CONFIG, ...storedConfig(id) };
+  return current;
+}
+function saveLocal(config: Config) {
+  if (currentCustomer) localStorage.setItem(customerStorageKey("config", currentCustomer), JSON.stringify(config));
 }
 
 const SKEY = "hfcb.session.pw";
@@ -74,27 +84,56 @@ export const sessionPassword = { get: () => sessionStorage.getItem(SKEY) || "", 
 export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off", listeners: new Set<() => void>() };
 function setSync(st: typeof syncStatus.state) { syncStatus.state = st; syncStatus.listeners.forEach((l) => l()); }
 const edits: Partial<AccountEdits> = {};
-const queue = new DeliveryQueue<ReturnType<typeof submissionConfig>>(async (config) => {
+let editsCustomer = "";
+
+type Envelope = {
+  config: ReturnType<typeof submissionConfig>;
+  credentials: LicenseCredentials;
+  password: string;
+  customerId: string;
+};
+const queue = new DeliveryQueue<Envelope>(async ({ config, credentials, password, customerId: scopedCustomer }) => {
   try {
-    const payload = { ...config };
-    for (const key of ACCOUNT_EDIT_FIELDS) if (edits[key] !== payload[key]) delete payload[key];
-    const r = await pushRemoteConfig({ data: { password: sessionPassword.get(), config: JSON.stringify(payload) } });
-    const delivered = "delivered" in r ? r.delivered : "failed";
-    if (config.version === load().version) {
-      syncStatus.delivered = delivered;
-      setSync(r.ok && delivered === "sent" ? "saved" : "error");
+    const r = await pushRemoteConfig({ data: { ...credentials, password, config: JSON.stringify(config) } });
+    if (scopedCustomer === customerId.get() && config.version === load().version) {
+      syncStatus.delivered = r.delivered;
+      setSync(r.ok && r.delivered === "sent" ? "saved" : "error");
     }
-    if (r.ok) for (const key of ACCOUNT_EDIT_FIELDS) {
-      if (edits[key] === config[key]) delete edits[key];
+    if (r.ok && editsCustomer === scopedCustomer) {
+      for (const key of ACCOUNT_EDIT_FIELDS) if (edits[key] === config[key]) delete edits[key];
     }
-    return { ok: r.ok, delivered };
-  } catch { syncStatus.delivered = "failed"; setSync("error"); return { ok: false, delivered: "failed" }; }
+    return { ok: r.ok, delivered: r.delivered };
+  } catch {
+    if (scopedCustomer === customerId.get()) { syncStatus.delivered = "failed"; setSync("error"); }
+    return { ok: false, delivered: "failed" };
+  }
 });
 
-/** Replace local config with the online copy (used after unlocking). */
+export function resetControllerSession() {
+  queue.cancelAll();
+  sessionPassword.set("");
+  current = null;
+  currentCustomer = "";
+  for (const key of ACCOUNT_EDIT_FIELDS) delete edits[key];
+  editsCustomer = "";
+  syncStatus.delivered = "off";
+  setSync("idle");
+  listeners.forEach((l) => l());
+}
+
+export function mergeCustomerConfig(stored: Partial<Config>, remote: Partial<Config>): Config {
+  return { ...DEFAULT_CONFIG, ...stored, ...remote, simTheme: remote.simTheme ?? stored.simTheme ?? DEFAULT_CONFIG.simTheme };
+}
+
+/** Replace local config with this customer's online copy, preserving its saved theme selection. */
 export function hydrateConfig(remote: Partial<Config>) {
-  current = { ...DEFAULT_CONFIG, ...load(), ...remote };
-  localStorage.setItem(KEY, JSON.stringify(current));
+  const id = customerId.get();
+  const stored = storedConfig(id);
+  currentCustomer = id;
+  current = mergeCustomerConfig(stored, remote);
+  for (const key of ACCOUNT_EDIT_FIELDS) delete edits[key];
+  editsCustomer = id;
+  saveLocal(current);
   listeners.forEach((l) => l());
 }
 
@@ -102,19 +141,36 @@ export function hydrateConfig(remote: Partial<Config>) {
 export function observeRemoteVersion(version: number) {
   if (!Number.isFinite(version) || version <= load().version) return;
   current = { ...load(), version };
-  localStorage.setItem(KEY, JSON.stringify(current));
+  saveLocal(current);
   listeners.forEach((l) => l());
 }
 
-/** Publishes the config: saved on this device and pushed online for the simulator to read. */
+function nextUpdatedAt(previous: string) {
+  const prior = Date.parse(previous);
+  return new Date(Number.isFinite(prior) ? Math.max(Date.now(), prior + 1) : Date.now()).toISOString();
+}
+
+/** Publishes only to the activated customer's row and its paired MT5 account. */
 export function publishConfig(patch: Partial<Config>, immediate = false) {
-  const next = { ...load(), ...patch, version: load().version + 1, updatedAt: new Date().toISOString() };
+  const id = customerId.get();
+  if (!id) return Promise.resolve({ ok: false, delivered: "failed" as const });
+  const previous = load();
+  const next = { ...previous, ...patch, version: previous.version + 1, updatedAt: nextUpdatedAt(previous.updatedAt) };
   current = next;
-  localStorage.setItem(KEY, JSON.stringify(next));
+  saveLocal(next);
   listeners.forEach((l) => l());
+  if (editsCustomer !== id) {
+    for (const key of ACCOUNT_EDIT_FIELDS) delete edits[key];
+    editsCustomer = id;
+  }
   for (const key of ACCOUNT_EDIT_FIELDS) if (patch[key] !== undefined) edits[key] = patch[key];
   setSync("saving");
-  return queue.submit(submissionConfig(next, edits), immediate || "botRunning" in patch || "closeAllNonce" in patch);
+  return queue.submit({
+    config: submissionConfig(next, edits),
+    credentials: customerLicense.get(),
+    password: sessionPassword.get(),
+    customerId: id,
+  }, immediate || "botRunning" in patch || "closeAllNonce" in patch);
 }
 
 export function useConfig() {
@@ -131,11 +187,15 @@ export function useConfig() {
 }
 
 export function getHistory(): HistoryRow[] {
-  try { return JSON.parse(localStorage.getItem(HKEY) || "[]"); } catch { return []; }
+  const id = customerId.get();
+  if (!id) return [];
+  try { return JSON.parse(localStorage.getItem(customerStorageKey("history", id)) || "[]"); } catch { return []; }
 }
 export function addHistory(r: Omit<HistoryRow, "id" | "at">) {
+  const id = customerId.get();
+  if (!id) return [];
   const rows = [{ ...r, id: crypto.randomUUID(), at: new Date().toISOString() }, ...getHistory()];
-  localStorage.setItem(HKEY, JSON.stringify(rows.slice(0, 100)));
+  localStorage.setItem(customerStorageKey("history", id), JSON.stringify(rows.slice(0, 100)));
   return rows;
 }
 export function useSyncStatus() {

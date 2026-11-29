@@ -1,123 +1,129 @@
 import { createServerFn } from "@tanstack/react-start";
+import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { mt5StateSchema, MT5_RECEIVER } from "./mt5-contract";
+import type { Json } from "@/integrations/supabase/types";
+import { customerRequestSchema, resolveCustomerScope, type ControllerRow } from "./customer-scope.server";
+import { configSubmissionSchema, isStaleSubmission, MT5_RECEIVER, mt5StateSchema, nextRevision } from "./mt5-contract";
 
-async function sha(s: string) {
-  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
-  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
-async function admin() {
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  return supabaseAdmin;
+function message(error: unknown, fallback: string) {
+  return error instanceof Error && error.message ? error.message : fallback;
 }
-async function verify(pw: string) {
-  const db = await admin();
-  const { data, error } = await db.from("controller_state").select("password_hash").eq("id", "default").single();
-  if (error && error.code !== "PGRST116") {
-    console.error("[controller] password verification query failed", error);
-    throw new Error("Password verification is unavailable");
-  }
-  return !!data && data.password_hash === (await sha(pw));
+
+async function deliver(row: ControllerRow, settings: Record<string, unknown>): Promise<"sent" | "failed"> {
+  try {
+    const { receiverCredentials, receiverRequest } = await import("./mt5.server");
+    const target = receiverCredentials(row);
+    if (!target) return "failed";
+    // Controller-only appearance stays in the customer row; MT5 receives its own simTheme.
+    const { ctrlTheme, ...payload } = settings;
+    void ctrlTheme;
+    const response = await receiverRequest(target, payload);
+    if (!response.ok) return "failed";
+    const ack = await response.json() as { ok?: unknown };
+    return ack.ok === true ? "sent" : "failed";
+  } catch { return "failed"; }
 }
 
 export const checkPassword = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ password: z.string().min(1).max(100) }).parse(d))
-  .handler(async ({ data }) => ({ ok: await verify(data.password) }));
+  .inputValidator((d) => customerRequestSchema.parse(d))
+  .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "no-store");
+    try { await resolveCustomerScope(data); return { ok: true as const }; }
+    catch { return { ok: false as const }; }
+  });
 
 export const loadRemoteConfig = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ password: z.string().min(1).max(100) }).parse(d))
+  .inputValidator((d) => customerRequestSchema.parse(d))
   .handler(async ({ data }) => {
-    if (!(await verify(data.password))) return { ok: false as const, config: null, pushUrl: "", hasPushKey: false };
-    const db = await admin();
-    const { data: row } = await db.from("controller_state").select("config, push_url, push_key").eq("id", "default").single();
-    return { ok: true as const, config: JSON.stringify(row?.config ?? {}), pushUrl: row?.push_url ?? "", hasPushKey: !!process.env["REMOTE_CONTROL_KEY"] || !!row?.push_key, backendKey: !!process.env["REMOTE_CONTROL_KEY"] };
+    setResponseHeader("Cache-Control", "no-store");
+    try {
+      const { row } = await resolveCustomerScope(data, true);
+      return {
+        ok: true as const,
+        config: JSON.stringify(row.config ?? {}),
+        pushUrl: MT5_RECEIVER,
+        hasPushKey: Boolean(process.env["METATRADER_LINK_KEY"]),
+        backendKey: Boolean(process.env["METATRADER_LINK_KEY"]),
+        error: "",
+      };
+    } catch (error) {
+      return { ok: false as const, config: null, pushUrl: "", hasPushKey: false, backendKey: false, error: message(error, "Check your password and license") };
+    }
   });
 
 export const pushRemoteConfig = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ password: z.string().min(1).max(100), config: z.string().max(800_000) }).parse(d))
+  .inputValidator((d) => customerRequestSchema.extend({ config: z.string().max(800_000) }).parse(d))
   .handler(async ({ data }) => {
-    if (!(await verify(data.password))) return { ok: false };
-    let parsed: unknown;
-    try { parsed = JSON.parse(data.config); } catch { return { ok: false }; }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
-    const db = await admin();
-    const input = z.object({ version: z.number().int().positive(), updatedAt: z.string().datetime(), botRunning: z.boolean(), lot: z.number().positive(), tradesPerWave: z.number().int().min(1).max(100), holdSec: z.number().min(1), groupIntervalSec: z.number().nonnegative(), profitMin: z.number().nonnegative(), profitMax: z.number().nonnegative() }).passthrough().safeParse(parsed);
-    if (!input.success || input.data.profitMax < input.data.profitMin) return { ok: false };
-    const { data: row, error: readError } = await db.from("controller_state").select("config, updated_at").eq("id", "default").single();
-    if (readError || !row) return { ok: false };
-    const previous = row.config && typeof row.config === "object" && !Array.isArray(row.config) ? row.config : {};
-    if (typeof previous["version"] === "number" && input.data.version <= previous["version"]) return { ok: false };
-    const { data: saved, error } = await db.from("controller_state").update({ config: { ...previous, ...input.data } as never, updated_at: new Date().toISOString() }).eq("id", "default").eq("updated_at", row.updated_at).select("id");
-    if (error) { console.error(error); return { ok: false }; }
-    if (!saved?.length) return { ok: false };
-    const delivered = await deliver(input.data);
-    return { ok: true, delivered };
+    setResponseHeader("Cache-Control", "no-store");
+    try {
+      const { db, owner, row } = await resolveCustomerScope(data);
+      const raw: unknown = JSON.parse(data.config);
+      const parsed = configSubmissionSchema.safeParse(raw);
+      if (!parsed.success) return { ok: false as const, delivered: "failed" as const, error: "Invalid settings" };
+      const previous = record(row.config);
+      if (isStaleSubmission(previous, parsed.data.updatedAt)) {
+        return { ok: false as const, delivered: "failed" as const, error: "A newer settings revision is already saved", stale: true };
+      }
+      const normalized = { ...parsed.data, version: nextRevision(previous, parsed.data.version) };
+      const next = { ...previous, ...normalized, customerId: owner.customerId } as Json;
+      const { data: saved, error } = await db.from("controller_state")
+        .update({ config: next, updated_at: new Date().toISOString() })
+        .eq("id", row.id).eq("tenant_id", owner.tenantId).eq("updated_at", row.updated_at).select("id");
+      if (error || !saved?.length) return { ok: false as const, delivered: "failed" as const, error: "Settings changed elsewhere; refresh and retry", stale: true };
+      const delivered = await deliver(row, normalized);
+      return { ok: delivered === "sent", delivered, error: delivered === "sent" ? "" : "MT5 did not acknowledge this revision" };
+    } catch (error) {
+      return { ok: false as const, delivered: "failed" as const, error: message(error, "Could not save customer settings") };
+    }
   });
 
-/** Sends the config straight to the simulator's receiver endpoint, if one is set. */
-async function deliver(config: unknown): Promise<"sent" | "failed" | "off"> {
-  const db = await admin();
-  const { data } = await db.from("controller_state").select("push_url, push_key").eq("id", "default").single();
-  if (!data?.push_url) return "off";
-  try {
-    const { receiverCredentials, receiverRequest } = await import("./mt5.server");
-    const target = receiverCredentials(data);
-    if (!target) return "failed";
-    const r = await receiverRequest(target, config);
-    if (!r.ok) { console.error("MT5 delivery rejected", r.status); return "failed"; }
-    const ack = await r.json() as { ok?: unknown };
-    return ack.ok === true ? "sent" : "failed";
-  } catch { console.error("MT5 delivery unavailable"); return "failed"; }
-}
-
 export const readMT5State = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ password: z.string().min(1).max(100) }).parse(d))
+  .inputValidator((d) => customerRequestSchema.parse(d))
   .handler(async ({ data }) => {
-    if (!(await verify(data.password))) return { ok: false as const, error: "Controller locked" };
-    const db = await admin();
-    const { data: row } = await db.from("controller_state").select("push_url, push_key").eq("id", "default").single();
-    if (!row) return { ok: false as const, error: "Connection unavailable" };
-    const { receiverCredentials, receiverRequest } = await import("./mt5.server");
-    const target = receiverCredentials(row);
-    if (!target) return { ok: false as const, error: "Check the connection address and key" };
+    setResponseHeader("Cache-Control", "no-store");
     try {
+      const { row } = await resolveCustomerScope(data);
+      const { receiverCredentials, receiverRequest } = await import("./mt5.server");
+      const target = receiverCredentials(row);
+      if (!target) return { ok: false as const, error: "MT5 account pairing is unavailable" };
       const response = await receiverRequest(target);
-      if (!response.ok) return { ok: false as const, error: response.status === 401 ? "MT5 refused the connection key" : "MT5 unavailable" };
+      if (!response.ok) {
+        return { ok: false as const, error: response.status === 401 ? "MT5 refused the connection key" : response.status === 403 ? "MT5 does not recognise this customer pairing" : "MT5 unavailable" };
+      }
       const state = mt5StateSchema.safeParse(await response.json());
       if (!state.success) return { ok: false as const, error: "MT5 returned an unsupported account format" };
       return { ok: true as const, state: state.data };
-    } catch { return { ok: false as const, error: "Connection lost — reconnecting" }; }
+    } catch (error) { return { ok: false as const, error: message(error, "Connection lost — reconnecting") }; }
   });
 
 export const setPushTarget = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ password: z.string().min(1).max(100), url: z.string().max(500), key: z.string().max(200).optional() }).parse(d))
+  .inputValidator((d) => customerRequestSchema.extend({ url: z.string().max(500) }).parse(d))
   .handler(async ({ data }) => {
-    if (!(await verify(data.password))) return { ok: false, test: "off" as const };
-    if (data.url && data.url !== MT5_RECEIVER) return { ok: false, test: "off" as const, error: "Use the MT5 receiver address" };
-    if (data.key && process.env["REMOTE_CONTROL_KEY"]) return { ok: false, test: "off" as const, error: "REMOTE_CONTROL_KEY is managed securely in the backend; a saved key cannot override it" };
-    const db = await admin();
-    const patch: { push_url: string; push_key?: string } = { push_url: data.url };
-    if (data.key !== undefined && data.key !== "") patch.push_key = data.key;
-    const { error } = await db.from("controller_state").update(patch).eq("id", "default");
-    if (error) return { ok: false, test: "off" as const };
-    if (!data.url) return { ok: true, test: "off" as const };
-    const { data: row } = await db.from("controller_state").select("push_url, push_key").eq("id", "default").single();
-    if (!row) return { ok: true, test: "failed" as const };
-    const { receiverCredentials, receiverRequest } = await import("./mt5.server");
-    const target = receiverCredentials(row);
-    if (!target) return { ok: true, test: "failed" as const };
+    setResponseHeader("Cache-Control", "no-store");
     try {
+      if (data.url !== MT5_RECEIVER) return { ok: false as const, test: "off" as const, error: "Use the fixed MT5 receiver; connection keys are backend-managed" };
+      const { row } = await resolveCustomerScope(data);
+      const { receiverCredentials, receiverRequest } = await import("./mt5.server");
+      const target = receiverCredentials(row);
+      if (!target) return { ok: false as const, test: "failed" as const, error: "MT5 account pairing is unavailable" };
+      // Testing a connection is always a read, never a replay of a saved Start command.
       const response = await receiverRequest(target);
       const valid = response.ok && mt5StateSchema.safeParse(await response.json()).success;
-      return { ok: true, test: valid ? "sent" as const : "failed" as const };
-    } catch { return { ok: true, test: "failed" as const }; }
+      return { ok: true as const, test: valid ? "sent" as const : "failed" as const };
+    } catch (error) { return { ok: false as const, test: "failed" as const, error: message(error, "Connection unavailable") }; }
   });
 
 export const changePassword = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ password: z.string().min(1).max(100), next: z.string().min(4).max(100) }).parse(d))
+  .inputValidator((d) => customerRequestSchema.extend({ next: z.string().min(4).max(100) }).parse(d))
   .handler(async ({ data }) => {
-    if (!(await verify(data.password))) return { ok: false };
-    const db = await admin();
-    await db.from("controller_state").update({ password_hash: await sha(data.next) }).eq("id", "default");
-    return { ok: true };
+    setResponseHeader("Cache-Control", "no-store");
+    try {
+      const { db, owner, row } = await resolveCustomerScope(data);
+      const { sha } = await import("./license.server");
+      const { error } = await db.from("controller_state").update({ password_hash: await sha(data.next) }).eq("id", row.id).eq("tenant_id", owner.tenantId);
+      return { ok: !error };
+    } catch { return { ok: false as const }; }
   });

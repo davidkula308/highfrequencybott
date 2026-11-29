@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { manageActionSchema, type LicenseCredentials } from "./customer-license";
+
 export const APP_ID = "hfcb";
 type Db = Awaited<ReturnType<typeof admin>>;
 async function admin() {
@@ -20,55 +23,104 @@ export function expiryFor(plan: string, days?: number): string | null {
   return new Date(Date.now() + d * 86400000).toISOString();
 }
 
-export type CheckResult = { ok: boolean; code: "ok" | "not_found" | "revoked" | "suspended" | "expired" | "wrong_device" | "wrong_app"; message: string; expiresAt?: string | null; plan?: string };
+const resultSchema = z.object({
+  ok: z.boolean(), code: z.string(), message: z.string(),
+  customerId: z.string().optional(), tenantId: z.string().optional(), licenseId: z.string().optional(),
+  apps: z.array(z.string()).optional(), expiresAt: z.string().nullable().optional(), plan: z.string().optional(),
+});
+export type CheckResult = z.infer<typeof resultSchema>;
 
-export async function checkLicense(key: string, deviceId: string, appId: string): Promise<CheckResult> {
+export async function checkLicense(key: string, deviceId: string, appId: string, customerId: string, record = true): Promise<CheckResult> {
   const db = await admin();
-  const { data: l } = await db.from("licenses").select("*").eq("license_key", key.trim().toUpperCase()).maybeSingle();
-  if (!l) return { ok: false, code: "not_found", message: "License key not found." };
-  if (l.app_id !== appId) return { ok: false, code: "wrong_app", message: "This key is for a different app." };
-  if (l.status === "revoked") return { ok: false, code: "revoked", message: "This license key has been revoked. Please contact admin." };
-  if (l.status === "suspended") return { ok: false, code: "suspended", message: "This license key is suspended. Please contact admin." };
-  if (l.expires_at && new Date(l.expires_at).getTime() < Date.now()) return { ok: false, code: "expired", message: "This license key has expired. Please contact admin." };
-  if (l.device_id && l.device_id !== deviceId)
-    return { ok: false, code: "wrong_device", message: "Device not registered with this key. Please contact admin to change the device ID to your new device, or get a new key." };
-  const now = new Date().toISOString();
-  await db.from("licenses").update(l.device_id ? { last_seen_at: now } : { device_id: deviceId, activated_at: now, last_seen_at: now }).eq("id", l.id);
-  return { ok: true, code: "ok", message: "Licensed", expiresAt: l.expires_at, plan: l.plan };
+  const { data, error } = await db.rpc("activate_customer_license", {
+    p_key: key, p_device_id: deviceId, p_app_id: appId, p_customer_id: customerId, p_record: record,
+  });
+  if (error) throw new Error("License verification unavailable");
+  return resultSchema.parse(data);
+}
+
+export async function authorizeCustomer(credentials: LicenseCredentials) {
+  const result = await checkLicense(credentials.key, credentials.deviceId, APP_ID, credentials.customerId, false);
+  if (!result.ok || !result.tenantId || !result.licenseId || !result.customerId) throw new Error(result.message);
+  return { tenantId: result.tenantId, licenseId: result.licenseId, customerId: result.customerId };
 }
 
 export async function verifyManager(identifier: string) {
   const db = await admin();
   const { data } = await db.from("license_settings").select("manager_hash").eq("id", "default").single();
-  return !!data && data.manager_hash === (await sha(identifier));
+  return !!data && data.manager_hash === await sha(identifier);
 }
 
-export type ManageAction =
-  | { op: "list" }
-  | { op: "create"; appId: string; label: string; plan: string; days?: number }
-  | { op: "setStatus"; id: string; status: "active" | "suspended" | "revoked" }
-  | { op: "setPlan"; id: string; plan: string; days?: number }
-  | { op: "resetDevice"; id: string; deviceId?: string }
-  | { op: "delete"; id: string }
-  | { op: "changeIdentifier"; next: string };
+export type ManageAction = z.infer<typeof manageActionSchema>;
 
-export async function manage(identifier: string, a: ManageAction) {
+export async function manage(identifier: string, input: unknown) {
   if (!(await verifyManager(identifier))) return { ok: false as const, error: "Wrong identifier" };
+  const parsed = manageActionSchema.safeParse(input);
+  if (!parsed.success) return { ok: false as const, error: "Invalid license management request" };
+  const a = parsed.data;
   const db: Db = await admin();
   switch (a.op) {
     case "create": {
-      const { error } = await db.from("licenses").insert({ license_key: newKey(), app_id: a.appId.trim() || APP_ID, label: a.label, plan: a.plan, expires_at: expiryFor(a.plan, a.days) });
+      let tenantId: string;
+      if (a.customerId) {
+        const { data: customer } = await db.from("license_customers").select("id").eq("customer_id", a.customerId).maybeSingle();
+        if (!customer) return { ok: false as const, error: "Customer ID not found. Leave blank to issue a new ID." };
+        tenantId = customer.id;
+      } else {
+        const { data: customer, error } = await db.from("license_customers").insert({ customer_id: `CUS-${crypto.randomUUID().replaceAll("-", "").toUpperCase()}` }).select("id").single();
+        if (error || !customer) return { ok: false as const, error: "Could not issue Customer ID" };
+        tenantId = customer.id;
+      }
+      const { error } = await db.from("licenses").insert({
+        license_key: newKey(), app_id: a.appId, tenant_id: tenantId, label: a.label, plan: a.plan, expires_at: expiryFor(a.plan, a.days),
+      });
       if (error) return { ok: false as const, error: error.message };
       break;
     }
-    case "setStatus": await db.from("licenses").update({ status: a.status }).eq("id", a.id); break;
-    case "setPlan": await db.from("licenses").update({ plan: a.plan, expires_at: expiryFor(a.plan, a.days) }).eq("id", a.id); break;
-    case "resetDevice": await db.from("licenses").update({ device_id: a.deviceId?.trim() || null }).eq("id", a.id); break;
-    case "delete": await db.from("licenses").delete().eq("id", a.id); break;
-    case "changeIdentifier":
-      if (a.next.length < 4) return { ok: false as const, error: "At least 4 characters" };
-      await db.from("license_settings").update({ manager_hash: await sha(a.next) }).eq("id", "default"); break;
+    case "assignCustomer": {
+      const { data: customer } = await db.from("license_customers").select("id").eq("customer_id", a.customerId).maybeSingle();
+      if (!customer) return { ok: false as const, error: "Customer ID not found" };
+      const { data: license } = await db.from("licenses").select("activated_at").eq("id", a.id).single();
+      if (!license || license.activated_at) return { ok: false as const, error: "Only unused licenses can be linked to another customer" };
+      const { error } = await db.from("licenses").update({ tenant_id: customer.id }).eq("id", a.id).is("activated_at", null);
+      if (error) return { ok: false as const, error: "Could not link license" };
+      break;
+    }
+    case "setStatus": {
+      const { error } = await db.from("licenses").update({ status: a.status }).eq("id", a.id);
+      if (error) return { ok: false as const, error: "Could not update license status" };
+      break;
+    }
+    case "setPlan": {
+      const { error } = await db.from("licenses").update({ plan: a.plan, expires_at: expiryFor(a.plan, a.days) }).eq("id", a.id);
+      if (error) return { ok: false as const, error: "Could not update license plan" };
+      break;
+    }
+    case "resetDevice": {
+      const { error } = await db.from("licenses").update({ device_id: a.deviceId?.trim() || null }).eq("id", a.id);
+      if (error) return { ok: false as const, error: "Could not change device" };
+      break;
+    }
+    case "delete": {
+      const { error } = await db.from("licenses").delete().eq("id", a.id);
+      if (error) return { ok: false as const, error: "Could not delete license" };
+      break;
+    }
+    case "changeIdentifier": {
+      const { error } = await db.from("license_settings").update({ manager_hash: await sha(a.next) }).eq("id", "default");
+      if (error) return { ok: false as const, error: "Could not change identifier" };
+      break;
+    }
   }
   const { data } = await db.from("licenses").select("*").order("created_at", { ascending: false });
-  return { ok: true as const, licenses: data ?? [] };
+  const { data: customers } = await db.from("license_customers").select("id, customer_id");
+  const { data: usages } = await db.from("license_app_usage").select("customer_id, app_id");
+  return {
+    ok: true as const,
+    licenses: (data ?? []).map((l) => ({
+      ...l,
+      customer_id: customers?.find((c) => c.id === l.tenant_id)?.customer_id ?? "",
+      apps: [...new Set(usages?.filter((u) => u.customer_id === l.tenant_id).map((u) => u.app_id) ?? [])],
+    })),
+  };
 }

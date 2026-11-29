@@ -3,47 +3,73 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { activateLicense } from "@/lib/license.functions";
 import { hardwareDeviceId } from "@/lib/device-id";
+import { customerId, customerLicense } from "@/lib/customer-id";
+import { resetControllerSession } from "@/lib/controller-store";
 import { LicenseManager } from "./LicenseManager";
-
-const KKEY = "hfcb.license.key";
 
 export function LicenseGate({ children }: { children: React.ReactNode }) {
   const fn = useServerFn(activateLicense);
   const [state, setState] = useState<"checking" | "locked" | "ok">("checking");
   const [key, setKey] = useState("");
+  const [cid, setCid] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [dev, setDev] = useState("");
   const [mgr, setMgr] = useState(false);
 
-  async function check(k: string, d: string) {
-    setBusy(true);
+  async function check(k: string, id: string, d: string) {
+    setBusy(true); setMsg("");
     try {
-      const r = await fn({ data: { key: k, deviceId: d } });
-      if (r.ok) { localStorage.setItem(KKEY, k); setState("ok"); }
-      else { setMsg(r.message); setState("locked"); }
-    } catch { setMsg("Could not reach the license server. Check your internet."); setState("locked"); }
-    finally { setBusy(false); }
+      const r = await fn({ data: { key: k, customerId: id, deviceId: d } });
+      if (r.ok && r.customerId) {
+        const previous = customerId.get();
+        if (previous && previous !== r.customerId) resetControllerSession();
+        customerLicense.save(k, r.customerId, d);
+        setCid(r.customerId); setKey(k); setState("ok");
+      } else {
+        resetControllerSession();
+        setMsg(r.message); setState("locked");
+      }
+    } catch {
+      resetControllerSession();
+      setMsg("Could not reach the license server. Check your internet."); setState("locked");
+    } finally { setBusy(false); }
   }
+
   useEffect(() => {
     hardwareDeviceId().then((d) => {
       setDev(d);
-      const k = localStorage.getItem(KKEY);
-      if (k) { setKey(k); check(k, d); } else setState("locked");
-    });
+      const saved = customerLicense.get();
+      setKey(saved.key); setCid(saved.customerId);
+      if (saved.key && saved.customerId) void check(saved.key, saved.customerId, d);
+      else setState("locked");
+    }).catch(() => { setMsg("Could not identify this device. Please try again."); setState("locked"); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Revocation, suspension, expiry and device changes revoke an already-open session too.
+  useEffect(() => {
+    if (state !== "ok") return;
+    const recheck = () => {
+      const saved = customerLicense.get();
+      if (saved.key && saved.customerId && saved.deviceId) void check(saved.key, saved.customerId, saved.deviceId);
+    };
+    const timer = setInterval(recheck, 60_000);
+    document.addEventListener("visibilitychange", recheck);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", recheck); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
 
   if (state === "ok") return <>{children}</>;
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-5">
       {mgr && <LicenseManager onClose={() => setMgr(false)} />}
       <form className="w-full max-w-md space-y-5 rounded-2xl border border-border bg-card p-6 text-center"
-        onSubmit={(e) => { e.preventDefault(); if (key.trim()) check(key.trim().toUpperCase(), dev); }}>
+        onSubmit={(e) => { e.preventDefault(); if (key.trim() && cid.trim() && dev) void check(key.trim().toUpperCase(), cid.trim(), dev); }}>
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-primary/20 text-3xl">🔑</div>
         <div>
           <div className="text-xl font-bold">Device Activation Required</div>
-          <p className="mt-2 text-sm text-muted-foreground">This installation is locked to this hardware device. Send your <b className="text-foreground">Device ID</b> to the administrator to receive your license key.</p>
+          <p className="mt-2 text-sm text-muted-foreground">This installation is locked to this hardware device. Enter the <b className="text-foreground">Customer ID</b> and license key supplied by admin.</p>
         </div>
         {state === "checking" ? <div className="text-muted-foreground">Checking license…</div> : <>
           <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-4 text-left">
@@ -53,12 +79,19 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
             </div>
             <button type="button" className="chip shrink-0" onClick={() => { navigator.clipboard.writeText(dev); toast.success("Device ID copied"); }}>Copy ID</button>
           </div>
-          <div className="flex gap-2">
-            <input className="field font-mono uppercase" placeholder="XXXX-XXXX-XXXX-XXXX" value={key} onChange={(e) => setKey(e.target.value)} autoFocus />
-            <button type="button" className="chip shrink-0" onClick={async () => { try { setKey((await navigator.clipboard.readText()).trim()); } catch { toast.error("Paste not allowed"); } }}>Paste</button>
+          <div className="space-y-2 text-left">
+            <label className="text-sm font-medium" htmlFor="activation-customer">Customer ID</label>
+            <input id="activation-customer" className="field font-mono" placeholder="Admin-issued Customer ID" value={cid} onChange={(e) => setCid(e.target.value)} autoComplete="off" autoCapitalize="characters" required />
           </div>
-          {msg && <div className="text-sm text-destructive">{msg}</div>}
-          <button className="btn-primary w-full py-3 font-bold" disabled={busy}>{busy ? "Checking…" : "Unlock This Device"}</button>
+          <div className="space-y-2 text-left">
+            <label className="text-sm font-medium" htmlFor="activation-license">License Key</label>
+            <div className="flex gap-2">
+              <input id="activation-license" className="field font-mono uppercase" placeholder="XXXX-XXXX-XXXX-XXXX" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" required />
+              <button type="button" className="chip shrink-0" onClick={async () => { try { setKey((await navigator.clipboard.readText()).trim()); } catch { toast.error("Paste not allowed"); } }}>Paste</button>
+            </div>
+          </div>
+          {msg && <div role="alert" className="text-sm text-destructive">{msg}</div>}
+          <button className="btn-primary w-full py-3 font-bold" disabled={busy || !dev || !key.trim() || !cid.trim()}>{busy ? "Checking…" : "Unlock This Device"}</button>
           <button type="button" className="w-full text-xs text-muted-foreground underline" onClick={() => setMgr(true)}>Admin</button>
         </>}
       </form>

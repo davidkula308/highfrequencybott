@@ -2,8 +2,9 @@ import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { manageLicenses } from "@/lib/license.functions";
+import { CONNECTED_APPS } from "@/lib/customer-license";
 
-type Lic = { id: string; license_key: string; app_id: string; label: string; status: string; plan: string; expires_at: string | null; device_id: string | null; activated_at: string | null; last_seen_at: string | null };
+type Lic = { id: string; license_key: string; app_id: string; label: string; status: string; plan: string; expires_at: string | null; device_id: string | null; activated_at: string | null; last_seen_at: string | null; customer_id: string; apps: string[] };
 
 export function LicenseManager({ onClose }: { onClose: () => void }) {
   const fn = useServerFn(manageLicenses);
@@ -11,8 +12,9 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
   const [authed, setAuthed] = useState("");
   const [list, setList] = useState<Lic[]>([]);
   const [busy, setBusy] = useState(false);
-  const [appId, setAppId] = useState("hfcb");
+  const [appId, setAppId] = useState("all");
   const [label, setLabel] = useState("");
+  const [existingCustomer, setExistingCustomer] = useState("");
   const [plan, setPlan] = useState("lifetime");
   const [days, setDays] = useState(7);
   const [filter, setFilter] = useState("all");
@@ -38,7 +40,7 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
     </Shell>
   );
 
-  const apps = [...new Set(["hfcb", ...list.map((l) => l.app_id)])];
+  const apps = [...new Set(["all", ...CONNECTED_APPS.map((a) => a.id), ...list.map((l) => l.app_id)])];
   const shown = list.filter((l) => filter === "all" || l.app_id === filter);
   const state = (l: Lic) => l.status !== "active" ? l.status : l.expires_at && new Date(l.expires_at) < new Date() ? "expired" : "active";
 
@@ -47,16 +49,19 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
       <div className="space-y-2 rounded-xl border border-border p-3">
         <div className="font-bold">➕ Generate license key</div>
         <input className="field" placeholder="Customer name / note" value={label} onChange={(e) => setLabel(e.target.value)} />
-        <input className="field" placeholder="App ID (e.g. hfcb)" value={appId} onChange={(e) => setAppId(e.target.value)} list="lic-apps" />
-        <datalist id="lic-apps">{apps.map((a) => <option key={a} value={a} />)}</datalist>
+        <label className="block text-sm font-medium" htmlFor="license-app">License apps</label>
+        <select id="license-app" className="field" value={appId} onChange={(e) => setAppId(e.target.value)}><option value="all">All four apps</option>{CONNECTED_APPS.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+        <label className="block text-sm font-medium" htmlFor="existing-customer">Existing Customer ID (optional)</label>
+        <input id="existing-customer" className="field font-mono" placeholder="Leave blank to issue a new Customer ID" value={existingCustomer} onChange={(e) => setExistingCustomer(e.target.value)} list="license-customers" />
+        <datalist id="license-customers">{[...new Set(list.map((l) => l.customer_id))].map((c) => <option key={c} value={c} />)}</datalist>
         <div className="flex flex-wrap gap-2">
           {[["lifetime", "Lifetime"], ["30days", "30 days"], ["custom", "Custom"]].map(([v, t]) => (
-            <button key={v} className={`chip ${plan === v ? "border-primary text-primary" : ""}`} onClick={() => setPlan(v!)}>{t}</button>
+            <button type="button" key={v} className={`chip ${plan === v ? "border-primary text-primary" : ""}`} onClick={() => setPlan(v ?? "lifetime")}>{t}</button>
           ))}
           {plan === "custom" && <input className="field w-24" type="number" min={1} value={days} onChange={(e) => setDays(+e.target.value)} />}
           {plan === "custom" && <span className="self-center text-sm text-muted-foreground">days</span>}
         </div>
-        <button className="btn-primary w-full py-2" disabled={busy} onClick={async () => { if (await run({ op: "create", appId, label, plan, days })) { setLabel(""); toast.success("Key generated"); } }}>Generate</button>
+        <button className="btn-primary w-full py-2" disabled={busy} onClick={async () => { if (await run({ op: "create", appId, label, plan, days, customerId: existingCustomer.trim() })) { setLabel(""); toast.success("License key and Customer ID issued"); } }}>Generate</button>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -70,12 +75,15 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
           <div key={l.id} className="space-y-2 rounded-xl border border-border p-3 text-sm">
             <div className="flex items-center justify-between gap-2">
               <code className="font-mono text-base font-bold">{l.license_key}</code>
-              <button className="chip" onClick={() => { navigator.clipboard.writeText(l.license_key); toast.success("Copied"); }}>Copy</button>
+              <button className="chip" onClick={() => { navigator.clipboard.writeText(`License key: ${l.license_key}\nCustomer ID: ${l.customer_id}`); toast.success("License and Customer ID copied"); }}>Copy Key + ID</button>
             </div>
+            <div className="break-all font-mono text-primary">Customer ID: {l.customer_id}</div>
+            <div className="text-muted-foreground">Used in: {l.apps.length ? l.apps.map((a) => CONNECTED_APPS.find((x) => x.id === a)?.name ?? a).join(", ") : "No apps yet"}</div>
             <div className="text-muted-foreground">{l.label || "—"} · app <b>{l.app_id}</b> · <b className={state(l) === "active" ? "text-success" : "text-destructive"}>{state(l)}</b></div>
-            <div className="text-muted-foreground">{l.plan === "lifetime" ? "Lifetime" : `Expires ${new Date(l.expires_at!).toLocaleDateString()}`}</div>
+            <div className="text-muted-foreground">{l.plan === "lifetime" ? "Lifetime" : `Expires ${new Date(l.expires_at ?? "").toLocaleDateString()}`}</div>
             <div className="break-all text-muted-foreground">Device: {l.device_id ?? "not activated yet"}</div>
             <div className="flex flex-wrap gap-2">
+              {!l.activated_at && <button className="chip" onClick={() => { const cid = prompt("Existing admin-issued Customer ID:", l.customer_id); if (cid) void run({ op: "assignCustomer", id: l.id, customerId: cid.trim() }); }}>Link customer</button>}
               {l.status !== "active" && <button className="chip" onClick={() => run({ op: "setStatus", id: l.id, status: "active" })}>Activate</button>}
               {l.status === "active" && <button className="chip" onClick={() => run({ op: "setStatus", id: l.id, status: "suspended" })}>Suspend</button>}
               {l.status !== "revoked" && <button className="chip" onClick={() => confirm("Revoke this key?") && run({ op: "setStatus", id: l.id, status: "revoked" })}>Revoke</button>}

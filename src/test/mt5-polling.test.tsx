@@ -5,6 +5,7 @@ const { read } = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: () => read }));
 vi.mock("@/lib/sync.functions", () => ({ readMT5State: vi.fn() }));
 vi.mock("@/lib/controller-store", () => ({ sessionPassword: { get: () => "test-only-password" }, observeRemoteVersion: vi.fn() }));
+vi.mock("@/lib/customer-id", () => ({ customerLicense: { get: () => ({ key: "test-license", customerId: "CUS-A", deviceId: "DEV-AAAA-BBBB" }) } }));
 import { useMT5State } from "@/lib/use-mt5-state";
 
 const state = { account: { balance: 1000, equity: 1000.6, profit: 0.6 }, config: { botRunning: true, version: 1 }, positions: [], prices: [] };
@@ -18,6 +19,7 @@ describe("authenticated MT5 polling", () => {
     const { result, unmount } = renderHook(() => useMT5State(true, true));
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); void result.current.refresh(); });
     expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith({ data: { key: "test-license", customerId: "CUS-A", deviceId: "DEV-AAAA-BBBB", password: "test-only-password" } });
     await act(async () => { finish({ ok: true, state }); });
     await act(async () => { await vi.advanceTimersByTimeAsync(299); });
     expect(read).toHaveBeenCalledTimes(1);

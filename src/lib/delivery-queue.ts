@@ -36,6 +36,14 @@ export class DeliveryQueue<T> {
     });
   }
 
+  cancelAll() {
+    clearTimeout(this.timer);
+    this.pending?.resolve({ ok: false, delivered: "off" });
+    this.pending = undefined;
+    for (const job of this.jobs) job.resolve({ ok: false, delivered: "off" });
+    this.jobs = [];
+  }
+
   private async drain() {
     if (this.running) return;
     this.running = true;

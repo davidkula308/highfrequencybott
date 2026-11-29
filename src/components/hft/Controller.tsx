@@ -5,7 +5,8 @@ import { useMT5State } from "@/lib/use-mt5-state";
 import { startSettings, ACCOUNT_EDIT_FIELDS } from "@/lib/mt5-contract";
 import { Button } from "@/components/ui/button";
 import { SYMBOLS, BROKERS } from "@/lib/symbols";
-import { useConfig, addHistory, hydrateConfig, sessionPassword, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
+import { useConfig, addHistory, hydrateConfig, resetControllerSession, sessionPassword, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
+import { customerLicense, customerId } from "@/lib/customer-id";
 import { loadRemoteConfig, changePassword } from "@/lib/sync.functions";
 import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
@@ -14,7 +15,7 @@ import { growthReached } from "@/lib/trade-engine";
 import { LicenseManager } from "./LicenseManager";
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/,/g, " ");
-const APP_VERSION = "v2.9.0";
+const APP_VERSION = "v3.0.0";
 
 function Opt({ on, title, sub, onClick }: { on: boolean; title: string; sub: string; onClick: () => void }) {
   return (
@@ -51,7 +52,6 @@ export function Controller() {
   const [locked, setLocked] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
   const [licOpen, setLicOpen] = useState(false);
-  const [push, setPush] = useState({ url: "", hasKey: false, backendKey: false });
   const sync = useSyncStatus();
   const loadFn = useServerFn(loadRemoteConfig);
   const changeFn = useServerFn(changePassword);
@@ -120,10 +120,9 @@ export function Controller() {
         <form className="panel w-full max-w-sm space-y-4" onSubmit={async (e) => {
           e.preventDefault(); setUnlocking(true);
           try {
-            const r = await loadFn({ data: { password: unlockPw } });
-            if (!r.ok) { toast.error("Wrong password"); return; }
+            const r = await loadFn({ data: { ...customerLicense.get(), password: unlockPw } });
+            if (!r.ok) { toast.error(r.error || "Wrong password or license"); return; }
             sessionPassword.set(unlockPw);
-            setPush({ url: r.pushUrl, hasKey: r.hasPushKey, backendKey: r.backendKey ?? false });
             const remote = JSON.parse(r.config || "{}") as Partial<Config>;
             if (Object.keys(remote).length) { hydrateConfig(remote); setDraft((d) => ({ ...d, ...remote })); }
             setLocked(false); setUnlockPw("");
@@ -154,7 +153,8 @@ export function Controller() {
           <button className="chip" onClick={() => live1("ctrlTheme", cfg.ctrlTheme === "auto" ? "dark" : cfg.ctrlTheme === "dark" ? "light" : "auto")}>🌗 {(cfg.ctrlTheme[0] ?? "").toUpperCase() + cfg.ctrlTheme.slice(1)}</button>
           <button className="chip border-primary bg-primary-soft text-primary" onClick={() => document.getElementById("ota")?.scrollIntoView({ behavior: "smooth" })}>⬇️ Pull OTA</button>
           <span className={`chip text-sm ${sync === "error" ? "border-destructive text-destructive" : "text-muted-foreground"}`}>{sync === "saving" ? "⏳ Sending…" : sync === "error" ? "⚠️ Not acknowledged" : sync === "saved" ? "☁️ MT5 acknowledged" : "☁️ Awaiting delivery"}</span>
-          <button className="chip" onClick={() => { sessionPassword.set(""); setLocked(true); }}>🔒 Lock</button>
+          <span className="chip font-mono text-sm">{customerId.get()}</span>
+          <button className="chip" onClick={() => { resetControllerSession(); setLocked(true); }}>🔒 Lock</button>
         </div>
       </section>
 
@@ -194,9 +194,9 @@ export function Controller() {
         <Label>Entry Distance (Pips)</Label>
         <input type="number" step="0.1" min="0" className="field" value={draft.entryPips} onChange={(e) => set("entryPips", +e.target.value)} onBlur={() => update({ entryPips: draft.entryPips })} />
         <div className="grid grid-cols-2 gap-2">
-          <div><Label>Trades per Wave</Label><input type="number" min="1" max="100" className="field" value={draft.tradesPerWave} onChange={(e) => set("tradesPerWave", +e.target.value)} onBlur={() => update({ tradesPerWave: Math.min(100, Math.max(1, Math.round(draft.tradesPerWave))) })} /></div>
+          <div><Label>Single Run Trade Count</Label><input type="number" min="1" max="100" className="field" value={draft.tradesPerWave} onChange={(e) => set("tradesPerWave", +e.target.value)} onBlur={() => update({ tradesPerWave: Math.min(100, Math.max(1, Math.round(draft.tradesPerWave))) })} /></div>
           <div><Label>Cooldown (sec)</Label><input type="number" min="0" className="field" value={draft.cooldownSec} onChange={(e) => set("cooldownSec", +e.target.value)} onBlur={() => update({ cooldownSec: Math.max(0, draft.cooldownSec) })} /></div>
-          <div><Label>Hold Time (sec)</Label><input type="number" min="1" className="field" value={draft.holdSec} onChange={(e) => set("holdSec", +e.target.value)} onBlur={() => update({ holdSec: Math.max(1, draft.holdSec) })} /></div>
+          <div><Label>Single Run Hold (sec)</Label><input type="number" min="1" className="field" value={draft.holdSec} onChange={(e) => set("holdSec", +e.target.value)} onBlur={() => update({ holdSec: Math.max(1, draft.holdSec) })} /></div>
           <div><Label>Start At (optional)</Label><input type="time" className="field" value={draft.startTime} onChange={(e) => live1("startTime", e.target.value)} /></div>
         </div>
         <div className="grid grid-cols-2 gap-2">
@@ -209,6 +209,7 @@ export function Controller() {
           <option value="continuous">Continuous HFT Waves</option>
           <option value="single">Single Wave Only</option>
         </select>
+        <p className="mt-2 text-sm text-muted-foreground">Continuous mode is executed by MT5 with overlapping groups of two or three. Single runs use the count, hold time and cadence above.</p>
 
         <Label>🎯 Expected Account Growth ($, 0 = no limit)</Label>
         <div className="flex flex-wrap gap-2">
@@ -353,7 +354,7 @@ export function Controller() {
         <Label>🔐 Change Controller Lock Password</Label>
         <div className="flex gap-2">
           <input type="password" className="field" placeholder="Enter new password..." value={newPw} onChange={(e) => setNewPw(e.target.value)} />
-          <button className="chip shrink-0" onClick={async () => { if (newPw.length < 4) { toast.error("At least 4 characters"); return; } const r = await changeFn({ data: { password: sessionPassword.get(), next: newPw } }); if (!r.ok) { toast.error("Could not update password"); return; } sessionPassword.set(newPw); setNewPw(""); toast.success("Password updated"); }}>Update</button>
+          <button className="chip shrink-0" onClick={async () => { if (newPw.length < 4) { toast.error("At least 4 characters"); return; } const r = await changeFn({ data: { ...customerLicense.get(), password: sessionPassword.get(), next: newPw } }); if (!r.ok) { toast.error("Could not update password"); return; } sessionPassword.set(newPw); setNewPw(""); toast.success("Password updated"); }}>Update</button>
         </div>
         
       </section>
@@ -363,7 +364,7 @@ export function Controller() {
       </section>
       {licOpen && <LicenseManager onClose={() => setLicOpen(false)} />}
 
-      <SimulatorLink initialUrl={push.url} hasKey={push.hasKey} backendKey={push.backendKey} />
+      <SimulatorLink />
 
       <section id="ota" className="panel">
         <div className="flex flex-wrap items-center gap-2">
