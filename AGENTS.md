@@ -31,6 +31,8 @@ use the editor.
 
 - Customer controller state is resolved only after server verification of the admin-issued Customer ID, license and installation; the default row is legacy/manager-lock state only, never a customer config or pairing fallback.
 - Controller settings flow through `publishConfig` and a serialized delivery queue: urgent commands bypass settings debounce, updatedAt rejects stale retries, versions stay monotonic across counter restarts, and success requires receiver acknowledgement.
+- Send Start/Stop and Close All only in explicit command submissions, never routine account/settings snapshots, to avoid stopping or restarting MT5 while saving an account.
+- Confirm explicit financial edits against the receiver's returned account snapshot before reporting success; the receiver's charge field represents cumulative withdrawals, not initial funding.
 - MT5 account/price/position readings use license-scoped server functions and a non-overlapping browser poll; financial totals are submitted only as explicit account edits, never fetched state, so local calculations cannot alter MT5 totals.
 - Every MT5 GET/POST uses the server-only METATRADER_LINK_KEY plus the resolved customer row's X-Account-Token; the receiver is fixed, redirects are forbidden, and neither credential nor response bodies are logged or returned to browsers.
 

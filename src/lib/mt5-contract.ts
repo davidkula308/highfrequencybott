@@ -57,9 +57,19 @@ export const configSubmissionSchema = remoteSettingsSchema.extend({
 });
 
 /** Financial totals are commands only when explicitly edited, never a routine setting. */
-export function submissionConfig(config: Config, edits: Partial<AccountEdits> = {}) {
-  const settings = Object.fromEntries(Object.entries(config).filter(([key]) => !["balance", "charge", "historyDeposit", "customerId"].includes(key))) as Omit<Config, typeof ACCOUNT_EDIT_FIELDS[number]>;
-  return { ...settings, ...edits };
+export function submissionConfig(config: Config, edits: Partial<AccountEdits> = {}, commands: Pick<Partial<Config>, "botRunning" | "closeAllNonce"> = {}) {
+  const settings = Object.fromEntries(Object.entries(config).filter(([key]) => !["balance", "charge", "historyDeposit", "customerId", "botRunning", "closeAllNonce"].includes(key))) as Omit<Config, typeof ACCOUNT_EDIT_FIELDS[number] | "botRunning" | "closeAllNonce">;
+  return { ...settings, ...edits, ...commands };
+}
+
+/** A transport acknowledgement alone does not prove an explicit account edit was applied. */
+export function accountEditMismatch(settings: Record<string, unknown>, state: MT5State) {
+  const actual = { balance: state.account.balance, charge: state.account.withdrawal, historyDeposit: state.account.deposit };
+  for (const field of ACCOUNT_EDIT_FIELDS) {
+    const requested = settings[field];
+    if (typeof requested === "number" && Math.abs(requested - actual[field]) >= 0.01) return field;
+  }
+  return null;
 }
 
 export function startSettings(config: Config, draft: Config, balance: number) {

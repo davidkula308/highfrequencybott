@@ -3,7 +3,7 @@ import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 import type { Json } from "@/integrations/supabase/types";
 import { customerRequestSchema, resolveCustomerScope, type ControllerRow } from "./customer-scope.server";
-import { configSubmissionSchema, isStaleSubmission, MT5_RECEIVER, mt5StateSchema, nextRevision } from "./mt5-contract";
+import { accountEditMismatch, configSubmissionSchema, isStaleSubmission, MT5_RECEIVER, mt5StateSchema, nextRevision } from "./mt5-contract";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -26,19 +26,23 @@ const pairingResponseSchema = z.object({
   accountId: z.string().max(100).optional(),
 });
 
-async function deliver(row: ControllerRow, settings: Record<string, unknown>): Promise<"sent" | "failed"> {
+async function deliver(row: ControllerRow, settings: Record<string, unknown>) {
   try {
     const { receiverCredentials, receiverRequest } = await import("./mt5.server");
     const target = receiverCredentials(row);
-    if (!target) return "failed";
+    if (!target) return { delivered: "failed" as const, error: "MT5 account pairing is unavailable" };
     // Controller-only appearance stays in the customer row; MT5 receives its own simTheme.
     const { ctrlTheme, ...payload } = settings;
     void ctrlTheme;
     const response = await receiverRequest(target, payload);
-    if (!response.ok) return "failed";
-    const ack = await response.json() as { ok?: unknown };
-    return ack.ok === true ? "sent" : "failed";
-  } catch { return "failed"; }
+    const body: unknown = await response.json().catch(() => null);
+    if (!response.ok) return { delivered: "failed" as const, error: mt5Failure(response, body) };
+    const snapshot = mt5StateSchema.safeParse(body);
+    if (!snapshot.success) return { delivered: "failed" as const, error: "MT5 did not return an acknowledged account reading" };
+    const mismatch = accountEditMismatch(settings, snapshot.data);
+    if (mismatch) return { delivered: "failed" as const, error: `MT5 did not apply the requested ${mismatch === "charge" ? "withdrawal total" : mismatch === "historyDeposit" ? "deposit total" : "balance"}. Refresh the account and retry.` };
+    return { delivered: "sent" as const, error: "" };
+  } catch { return { delivered: "failed" as const, error: "Could not confirm the MT5 account update" }; }
 }
 
 export const checkPassword = createServerFn({ method: "POST" })
@@ -87,8 +91,8 @@ export const pushRemoteConfig = createServerFn({ method: "POST" })
         .update({ config: next, updated_at: new Date().toISOString() })
         .eq("id", row.id).eq("tenant_id", owner.tenantId).eq("updated_at", row.updated_at).select("id");
       if (error || !saved?.length) return { ok: false as const, delivered: "failed" as const, error: "Settings changed elsewhere; refresh and retry", stale: true };
-      const delivered = await deliver(row, normalized);
-      return { ok: delivered === "sent", delivered, error: delivered === "sent" ? "" : "MT5 did not acknowledge this revision" };
+      const delivery = await deliver(row, normalized);
+      return { ok: delivery.delivered === "sent", ...delivery };
     } catch (error) {
       return { ok: false as const, delivered: "failed" as const, error: message(error, "Could not save customer settings") };
     }

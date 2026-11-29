@@ -83,7 +83,7 @@ export function Controller() {
     try {
       const result = await update(patch, true);
       if (result.ok && result.delivered === "sent") { toast.success(message); await refresh(); return true; }
-      toast.error("MT5 did not acknowledge this command. Check the connection.");
+      toast.error("error" in result && typeof result.error === "string" && result.error ? result.error : "MT5 did not acknowledge this command. Check the connection.");
       return false;
     } finally { setCommands((n) => n - 1); }
   }
@@ -333,7 +333,7 @@ export function Controller() {
         </div>
         <Label>Balance (USD)</Label>
         <input className="field" type="number" step="0.01" value={draft.balance} onChange={(e) => set("balance", +e.target.value)} />
-        <Label>Charge (Initial+Deposit)</Label>
+        <Label>Withdrawal Total (USD)</Label>
         <input className="field" type="number" value={draft.charge} onChange={(e) => set("charge", +e.target.value)} />
         <Label>History Deposit Row</Label>
         <input className="field" type="number" value={draft.historyDeposit} onChange={(e) => set("historyDeposit", +e.target.value)} />

@@ -1,5 +1,11 @@
 # Customer-scoped MT5 contract
 
+## Balance and trade delivery repair
+- [x] Trace explicit balance changes through HFT and the MT5 receiver contract.
+- [x] Separate account saves from explicit Start/Stop/Close All; label the MT5 charge field as cumulative withdrawals and validate financial edits against returned account readings.
+- [x] Verify balance readback and trade command delivery in automated checks (49 checks pass; build OK).
+- [ ] Confirm live balance changes and open positions on the user's activated, paired device; this sandbox browser has no activated customer session.
+
 - [x] Inspect the existing license, customer, controller-state, and MT5 receiver contracts without exposing credentials.
 - [x] Preserve legacy rows and bind only exact license-encoded rows to their existing customers; leave the shared default row unassigned.
 - [x] Require server-verified Customer ID, license, and installation for every customer config, appearance, command, read, and connection operation.

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeliveryQueue, type DeliveryResult } from "@/lib/delivery-queue";
 import { DEFAULT_CONFIG, mergeCustomerConfig } from "@/lib/controller-store";
-import { startSettings, submissionConfig, mt5StateSchema, isStaleSubmission, nextRevision, configSubmissionSchema } from "@/lib/mt5-contract";
+import { accountEditMismatch, startSettings, submissionConfig, mt5StateSchema, isStaleSubmission, nextRevision, configSubmissionSchema } from "@/lib/mt5-contract";
 
 const accepted: DeliveryResult = { ok: true, delivered: "sent" };
 afterEach(() => vi.useRealTimers());
@@ -73,6 +73,27 @@ describe("saved MT5 configuration", () => {
     const submission = submissionConfig(DEFAULT_CONFIG, { balance: 1200 });
     expect(submission.balance).toBe(1200);
     expect(submission).not.toHaveProperty("historyDeposit");
+  });
+  it("does not stop or restart trades when saving a balance or ordinary settings", () => {
+    for (const botRunning of [true, false]) {
+      const submission = submissionConfig({ ...DEFAULT_CONFIG, botRunning, closeAllNonce: 7 }, { balance: 1200 });
+      expect(submission.balance).toBe(1200);
+      expect(submission).not.toHaveProperty("botRunning");
+      expect(submission).not.toHaveProperty("closeAllNonce");
+    }
+  });
+  it("includes explicit Start, Stop and Close All commands", () => {
+    expect(submissionConfig(DEFAULT_CONFIG, {}, { botRunning: true }).botRunning).toBe(true);
+    expect(submissionConfig(DEFAULT_CONFIG, {}, { botRunning: false }).botRunning).toBe(false);
+    expect(submissionConfig(DEFAULT_CONFIG, {}, { closeAllNonce: 8 }).closeAllNonce).toBe(8);
+  });
+  it("requires MT5 to return the requested balance, not just an accepted HTTP response", () => {
+    const state = mt5StateSchema.parse({ ok: true, serverTime: 1000, account: { name: "Test", login: "123", server: "Test", balance: 1200, equity: 1200, profit: 0, freeMargin: 1200, deposit: 1000, withdrawal: 50, closedProfit: 250 }, prices: [], positions: [], config: { botRunning: false } });
+    expect(accountEditMismatch({ balance: 1200 }, state)).toBeNull();
+    expect(accountEditMismatch({ balance: 1300 }, state)).toBe("balance");
+    expect(accountEditMismatch({ charge: 50, historyDeposit: 1000 }, state)).toBeNull();
+    expect(accountEditMismatch({ charge: 1000 }, state)).toBe("charge");
+    expect(accountEditMismatch({}, state)).toBeNull();
   });
   it("accepts a restarted version counter only for a newer timestamp and keeps MT5 revisions monotonic", () => {
     const previous = { version: 80, updatedAt: "2026-11-29T06:00:00.000Z" };

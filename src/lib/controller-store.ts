@@ -102,7 +102,7 @@ const queue = new DeliveryQueue<Envelope>(async ({ config, credentials, password
     if (r.ok && editsCustomer === scopedCustomer) {
       for (const key of ACCOUNT_EDIT_FIELDS) if (edits[key] === config[key]) delete edits[key];
     }
-    return { ok: r.ok, delivered: r.delivered };
+    return { ok: r.ok, delivered: r.delivered, error: r.error };
   } catch {
     if (scopedCustomer === customerId.get()) { syncStatus.delivered = "failed"; setSync("error"); }
     return { ok: false, delivered: "failed" };
@@ -166,7 +166,10 @@ export function publishConfig(patch: Partial<Config>, immediate = false) {
   for (const key of ACCOUNT_EDIT_FIELDS) if (patch[key] !== undefined) edits[key] = patch[key];
   setSync("saving");
   return queue.submit({
-    config: submissionConfig(next, edits),
+    config: submissionConfig(next, edits, {
+      ...(patch.botRunning !== undefined ? { botRunning: patch.botRunning } : {}),
+      ...(patch.closeAllNonce !== undefined ? { closeAllNonce: patch.closeAllNonce } : {}),
+    }),
     credentials: customerLicense.get(),
     password: sessionPassword.get(),
     customerId: id,

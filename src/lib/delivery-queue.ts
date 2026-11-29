@@ -1,4 +1,4 @@
-export type DeliveryResult = { ok: boolean; delivered: "sent" | "failed" | "off" };
+export type DeliveryResult = { ok: boolean; delivered: "sent" | "failed" | "off"; error?: string };
 type Job<T> = { data: T; resolve: (r: DeliveryResult) => void; urgent: boolean };
 
 /** One in-flight request; urgent commands bypass debounce, never an older in-flight command. */
