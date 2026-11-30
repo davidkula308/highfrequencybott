@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { manageActionSchema, normalizeLicenseKey, type LicenseCredentials } from "./customer-license";
+import { manageActionSchema, orderLicenseCredentials, type LicenseCredentials } from "./customer-license";
 
 export const APP_ID = "hfcb";
 type Db = Awaited<ReturnType<typeof admin>>;
@@ -32,8 +32,9 @@ export type CheckResult = z.infer<typeof resultSchema>;
 
 export async function checkLicense(key: string, deviceId: string, appId: string, customerId: string, record = true): Promise<CheckResult> {
   const db = await admin();
+  const ordered = orderLicenseCredentials(key, customerId);
   const { data, error } = await db.rpc("activate_customer_license", {
-    p_key: normalizeLicenseKey(key), p_device_id: deviceId, p_app_id: appId, p_customer_id: customerId, p_record: record,
+    p_key: ordered.key, p_device_id: deviceId, p_app_id: appId, p_customer_id: ordered.customerId, p_record: record,
   });
   if (error) throw new Error("License verification unavailable");
   return resultSchema.parse(data);

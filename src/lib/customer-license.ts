@@ -18,6 +18,17 @@ export function normalizeLicenseKey(raw: string) {
   return typed;
 }
 
+const KEY_SHAPE = /^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/;
+
+/** Puts the key and Customer ID the right way round when they were typed in each other's boxes. */
+export function orderLicenseCredentials(key: string, customerId: string) {
+  const k = normalizeLicenseKey(key);
+  const id = customerId.trim();
+  const idAsKey = normalizeLicenseKey(id);
+  if (!KEY_SHAPE.test(k) && KEY_SHAPE.test(idAsKey)) return { key: idAsKey, customerId: key.trim().toUpperCase() };
+  return { key: k, customerId: id };
+}
+
 export const licenseCredentialsSchema = z.object({
   key: z.string().trim().min(4).max(64),
   customerId: z.string().trim().min(1).max(100),

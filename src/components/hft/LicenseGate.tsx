@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { activateLicense } from "@/lib/license.functions";
 import { hardwareDeviceId } from "@/lib/device-id";
 import { customerId, customerLicense } from "@/lib/customer-id";
-import { normalizeLicenseKey } from "@/lib/customer-license";
+import { normalizeLicenseKey, orderLicenseCredentials } from "@/lib/customer-license";
 import { resetControllerSession } from "@/lib/controller-store";
 import { LicenseManager } from "./LicenseManager";
 import { InstallButton } from "./InstallButton";
@@ -68,7 +68,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen flex-col items-center justify-center gap-5 bg-background p-5">
       {mgr && <LicenseManager onClose={() => setMgr(false)} />}
       <form className="w-full max-w-md space-y-5 rounded-2xl border border-border bg-card p-6 text-center"
-        onSubmit={(e) => { e.preventDefault(); if (key.trim() && cid.trim() && dev) void check(normalizeLicenseKey(key), cid.trim(), dev); }}>
+        onSubmit={(e) => { e.preventDefault(); if (key.trim() && cid.trim() && dev) { const o = orderLicenseCredentials(key, cid); setKey(o.key); setCid(o.customerId); void check(o.key, o.customerId, dev); } }}>
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-primary/20 text-3xl">🔑</div>
         <div>
           <div className="text-xl font-bold">Device Activation Required</div>
