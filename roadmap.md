@@ -1,5 +1,9 @@
 # Customer-scoped MT5 contract
 
+## Permanent device setup
+- [x] An activated device stays open and keeps retrying when the license server or backend cannot be reached; only expiry or an admin action (revoke, suspend, delete, change device) locks it. Saved access renews on every open. 83 tests pass.
+- [ ] Confirm on the user's activated, paired device after publication; MT5 itself can still end a link from its side.
+
 ## Replacement app icon
 - [x] Replace the app, home-screen and favicon images with a distinct trading-knight mark.
 - [x] Rebuild APK 1.0.2 (version code 3) with the original signing identity; all 10 compiled icon images match, alignment and signature pass, and Fetch Updates downloads the exact signed package. Nine relevant tests pass with no browser errors.

@@ -3,6 +3,7 @@ import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
 import type { Json } from "@/integrations/supabase/types";
 import { customerRequestSchema, resolveCustomerScope, type ControllerRow } from "./customer-scope.server";
+import { TemporaryFailure } from "./customer-license";
 import { accountEditMismatch, configSubmissionSchema, isStaleSubmission, MT5_RECEIVER, mt5StateSchema, nextRevision } from "./mt5-contract";
 
 function record(value: unknown): Record<string, unknown> {
@@ -60,9 +61,12 @@ export const loadRemoteConfig = createServerFn({ method: "POST" })
     try {
       const { row, owner } = await resolveCustomerScope(data, true, false);
       const { rememberCustomerSetup } = await import("./customer-setup.server");
-      await rememberCustomerSetup({ ...owner, deviceId: data.deviceId, passwordHash: row.password_hash }, process.env["CUSTOMER_SETUP_SESSION_SECRET"] || "");
+      // Renewed on every open so saved access never runs out while the device stays in use.
+      try { await rememberCustomerSetup({ ...owner, deviceId: data.deviceId, passwordHash: row.password_hash }, process.env["CUSTOMER_SETUP_SESSION_SECRET"] || ""); }
+      catch { /* A verified customer still gets in; only the saved access is skipped this time. */ }
       return {
         ok: true as const,
+        temporary: false,
         config: JSON.stringify(row.config ?? {}),
         pushUrl: MT5_RECEIVER,
         hasPushKey: Boolean(process.env["METATRADER_LINK_KEY"]),
@@ -71,7 +75,7 @@ export const loadRemoteConfig = createServerFn({ method: "POST" })
         error: "",
       };
     } catch (error) {
-      return { ok: false as const, config: null, pushUrl: "", hasPushKey: false, backendKey: false, hasPairing: false, error: message(error, "Check your password and license") };
+      return { ok: false as const, config: null, pushUrl: "", hasPushKey: false, backendKey: false, hasPairing: false, temporary: error instanceof TemporaryFailure, error: message(error, "Check your password and license") };
     }
   });
 

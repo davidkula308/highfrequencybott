@@ -53,6 +53,7 @@ export function Controller() {
   const [locked, setLocked] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
   const [restoring, setRestoring] = useState(true);
+  const [reconnecting, setReconnecting] = useState(false);
   const [pairingSaved, setPairingSaved] = useState(false);
   const [licOpen, setLicOpen] = useState(false);
   const sync = useSyncStatus();
@@ -84,15 +85,27 @@ export function Controller() {
 
   useEffect(() => {
     let cancelled = false;
+    // A saved setup is never dropped because the server could not be reached: keep retrying.
+    // Only a real answer from the server (unlock needed, license rejected) shows the unlock form.
     const restore = async () => {
-      try {
-        const result = await loadFn({ data: { ...customerLicense.get(), password: "" } });
-        if (cancelled || !result.ok) return;
-        const remote = JSON.parse(result.config || "{}") as Partial<Config>;
-        hydrateConfig(remote); setDraft((d) => ({ ...d, ...remote }));
-        sessionPassword.set(""); setPairingSaved(result.hasPairing); setLocked(false);
-      } catch { /* Keep the unlock form available; never discard saved configuration or pairing. */ }
-      finally { if (!cancelled) setRestoring(false); }
+      for (let wait = 1000; !cancelled; wait = Math.min(wait * 2, 15_000)) {
+        let retry = false;
+        try {
+          const result = await loadFn({ data: { ...customerLicense.get(), password: "" } });
+          if (cancelled) return;
+          if (result.ok) {
+            const remote = JSON.parse(result.config || "{}") as Partial<Config>;
+            hydrateConfig(remote); setDraft((d) => ({ ...d, ...remote }));
+            sessionPassword.set(""); setPairingSaved(result.hasPairing); setLocked(false);
+            break;
+          }
+          retry = result.temporary === true;
+        } catch { retry = true; }
+        if (!retry || cancelled) break;
+        setReconnecting(true);
+        await new Promise((done) => setTimeout(done, wait));
+      }
+      if (!cancelled) setRestoring(false);
     };
     void restore();
     return () => { cancelled = true; };
@@ -134,7 +147,7 @@ export function Controller() {
 
   const statusTone = actualRunning ? "border-primary bg-primary-soft text-primary" : "border-success bg-success-soft text-success";
 
-  if (restoring) return <div className="flex min-h-screen items-center justify-center text-muted-foreground" role="status">Restoring your setup…</div>;
+  if (restoring) return <div className="flex min-h-screen items-center justify-center text-muted-foreground" role="status">{reconnecting ? "Reconnecting to your saved setup… Check your internet connection." : "Restoring your setup…"}</div>;
 
   if (locked) {
     return (

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Tables } from "@/integrations/supabase/types";
-import { licenseCredentialsSchema } from "./customer-license";
+import { licenseCredentialsSchema, TemporaryFailure } from "./customer-license";
 import { MT5_RECEIVER } from "./mt5-contract";
 
 export const customerRequestSchema = licenseCredentialsSchema.extend({ password: z.string().max(100).default("") });
@@ -17,7 +17,7 @@ async function admin() {
 
 async function customerRow(db: Awaited<ReturnType<typeof admin>>, tenantId: string) {
   const { data, error } = await db.from("controller_state").select(rowColumns).eq("tenant_id", tenantId).maybeSingle();
-  if (error) throw new Error("Customer settings unavailable");
+  if (error) throw new TemporaryFailure("Customer settings unavailable");
   return data;
 }
 
@@ -35,7 +35,7 @@ export async function resolveCustomerScope(data: CustomerRequest, create = false
     // The default row supplies only the initial lock password for a new customer.
     // Its config, connection, tokens and account data are never used as a customer fallback.
     const { data: managerLock, error: lockError } = await db.from("controller_state").select("password_hash").eq("id", "default").single();
-    if (lockError || !managerLock) throw new Error("Controller lock settings unavailable");
+    if (lockError || !managerLock) throw new TemporaryFailure("Controller lock settings unavailable");
     const { error: insertError } = await db.from("controller_state").insert({
       id: `customer:${owner.tenantId}`,
       tenant_id: owner.tenantId,

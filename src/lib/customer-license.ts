@@ -18,6 +18,9 @@ export function normalizeLicenseKey(raw: string) {
   return typed;
 }
 
+/** A failure to reach the service, never a rejection: a set-up device keeps its setup and retries. */
+export class TemporaryFailure extends Error {}
+
 const KEY_SHAPE = /^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/;
 
 /** Puts the key and Customer ID the right way round when they were typed in each other's boxes. */

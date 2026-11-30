@@ -35,6 +35,18 @@ describe("returning customer setup", () => {
     expect(screen.queryByLabelText("Pair this customer with MT5")).not.toBeInTheDocument();
   });
 
+  it("keeps retrying a saved setup instead of asking for setup again when the server cannot be reached", async () => {
+    mocks.load.mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ ok: false, temporary: true, error: "License verification unavailable" })
+      .mockResolvedValue({ ok: true, config: JSON.stringify(DEFAULT_CONFIG), hasPairing: true });
+    render(<Controller />);
+    await screen.findByText(/Reconnecting to your saved setup/);
+    expect(screen.queryByPlaceholderText("Enter password...")).not.toBeInTheDocument();
+    await screen.findByText("MT5 pairing saved", {}, { timeout: 6000 });
+    expect(mocks.load).toHaveBeenCalledTimes(3);
+    expect(localStorage.getItem("hfcb.license.key")).toBe("TEST-LICENSE");
+  }, 10_000);
+
   it("keeps saved settings intact if remembered access cannot be verified", async () => {
     mocks.load.mockResolvedValue({ ok: false, error: "Unlock this customer once" });
     render(<Controller />);

@@ -19,7 +19,9 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
   const [dev, setDev] = useState("");
   const [mgr, setMgr] = useState(false);
 
-  async function check(k: string, id: string, d: string) {
+  // `saved` = credentials this device already activated with. Only a real rejection (revoked, suspended,
+  // expired, deleted, other device) locks them out; an unreachable license server never does.
+  async function check(k: string, id: string, d: string, saved = false) {
     setBusy(true); setMsg("");
     try {
       const r = await fn({ data: { key: k, customerId: id, deviceId: d } });
@@ -28,11 +30,14 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
         if (previous && previous !== r.customerId) resetControllerSession();
         customerLicense.save(k, r.customerId, d);
         setCid(r.customerId); setKey(k); setState("ok");
+      } else if (saved && r.code === "unavailable") {
+        setState("ok");
       } else {
         resetControllerSession();
         setMsg(r.message); setState("locked");
       }
     } catch {
+      if (saved) { setState("ok"); return; }
       resetControllerSession();
       setMsg("Could not reach the license server. Check your internet."); setState("locked");
     } finally { setBusy(false); }
@@ -44,7 +49,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
     device.then((d) => {
       setDev(d);
       setKey(saved.key); setCid(saved.customerId);
-      if (saved.key && saved.customerId) void check(saved.key, saved.customerId, d);
+      if (saved.key && saved.customerId) void check(saved.key, saved.customerId, d, true);
       else setState("locked");
     }).catch(() => { setMsg("Could not identify this device. Please try again."); setState("locked"); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -55,7 +60,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
     if (state !== "ok") return;
     const recheck = () => {
       const saved = customerLicense.get();
-      if (saved.key && saved.customerId && saved.deviceId) void check(saved.key, saved.customerId, saved.deviceId);
+      if (saved.key && saved.customerId && saved.deviceId) void check(saved.key, saved.customerId, saved.deviceId, true);
     };
     const timer = setInterval(recheck, 60_000);
     document.addEventListener("visibilitychange", recheck);
