@@ -7,6 +7,17 @@ export const CONNECTED_APPS = [
   { id: "exness", name: "Exness" },
 ] as const;
 
+/** Tidies a typed or pasted key: stray spaces, missing dashes, lower case, or the same key pasted more than once. */
+export function normalizeLicenseKey(raw: string) {
+  const typed = raw.trim().toUpperCase();
+  const chars = typed.replace(/[^A-Z0-9]/g, "");
+  if (chars.length >= 16 && chars.length % 16 === 0) {
+    const one = chars.slice(0, 16);
+    if (one.repeat(chars.length / 16) === chars) return one.match(/.{4}/g)!.join("-");
+  }
+  return typed;
+}
+
 export const licenseCredentialsSchema = z.object({
   key: z.string().trim().min(4).max(64),
   customerId: z.string().trim().min(1).max(100),

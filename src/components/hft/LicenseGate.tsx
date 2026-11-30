@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { activateLicense } from "@/lib/license.functions";
 import { hardwareDeviceId } from "@/lib/device-id";
 import { customerId, customerLicense } from "@/lib/customer-id";
+import { normalizeLicenseKey } from "@/lib/customer-license";
 import { resetControllerSession } from "@/lib/controller-store";
 import { LicenseManager } from "./LicenseManager";
 import { InstallButton } from "./InstallButton";
@@ -67,7 +68,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen flex-col items-center justify-center gap-5 bg-background p-5">
       {mgr && <LicenseManager onClose={() => setMgr(false)} />}
       <form className="w-full max-w-md space-y-5 rounded-2xl border border-border bg-card p-6 text-center"
-        onSubmit={(e) => { e.preventDefault(); if (key.trim() && cid.trim() && dev) void check(key.trim().toUpperCase(), cid.trim(), dev); }}>
+        onSubmit={(e) => { e.preventDefault(); if (key.trim() && cid.trim() && dev) void check(normalizeLicenseKey(key), cid.trim(), dev); }}>
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-primary/20 text-3xl">🔑</div>
         <div>
           <div className="text-xl font-bold">Device Activation Required</div>
@@ -88,8 +89,8 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
           <div className="space-y-2 text-left">
             <label className="text-sm font-medium" htmlFor="activation-license">License Key</label>
             <div className="flex gap-2">
-              <input id="activation-license" className="field font-mono uppercase" placeholder="XXXX-XXXX-XXXX-XXXX" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" required />
-              <button type="button" className="chip shrink-0" onClick={async () => { try { setKey((await navigator.clipboard.readText()).trim()); } catch { toast.error("Paste not allowed"); } }}>Paste</button>
+              <input id="activation-license" className="field font-mono uppercase" placeholder="XXXX-XXXX-XXXX-XXXX" value={key} onChange={(e) => setKey(normalizeLicenseKey(e.target.value))} autoComplete="off" required />
+              <button type="button" className="chip shrink-0" onClick={async () => { try { setKey(normalizeLicenseKey(await navigator.clipboard.readText())); } catch { toast.error("Paste not allowed"); } }}>Paste</button>
             </div>
           </div>
           {msg && <div role="alert" className="text-sm text-destructive">{msg}</div>}
