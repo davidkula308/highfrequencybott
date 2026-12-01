@@ -33,7 +33,7 @@ describe("my license", () => {
     render(<LicenseGate><MyLicense /></LicenseGate>);
     await screen.findByText("John phone");
     expect(screen.getByTestId("my-license-key")).toHaveTextContent("ABCD-••••-••••-NPQR");
-    fireEvent.click(screen.getByRole("button", { name: "Full", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Full" }));
     expect(screen.getByTestId("my-license-key")).toHaveTextContent(KEY);
   });
 
