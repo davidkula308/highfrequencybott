@@ -7,6 +7,10 @@ import type { MT5State } from "./mt5-contract";
 
 /** Wait before each retry after a failed reading: 1 s, 2 s, 5 s, then every 10 s. */
 export const RETRY_DELAYS_MS = [1000, 2000, 5000, 10_000] as const;
+/** A reading that has not answered by now is abandoned so one stuck request can never stop the polling. */
+export const READ_TIMEOUT_MS = 15_000;
+/** MT5 must refuse the saved link this many readings in a row before the app asks for a new link code. */
+export const LINK_REFUSALS_NEEDED = 3;
 
 export function useMT5State(enabled: boolean, active: boolean) {
   const read = useServerFn(readMT5State);
@@ -19,24 +23,36 @@ export function useMT5State(enabled: boolean, active: boolean) {
   activeRef.current = active || state?.config.botRunning === true || (state?.positions.length ?? 0) > 0;
   const mounted = useRef(false);
   const failures = useRef(0);
+  const refusals = useRef(0);
   const inFlight = useRef<Promise<boolean> | null>(null);
   const refresh = useCallback(() => {
     if (inFlight.current) return inFlight.current;
-    const request = (async () => {
+    let request: Promise<boolean> | null = null;
+    const current = () => mounted.current && inFlight.current === request;
+    request = (async () => {
+      let watchdog: ReturnType<typeof setTimeout> | undefined;
       try {
-        const result = await read({ data: { ...customerLicense.get(), password: sessionPassword.get() } });
-        if (!mounted.current) return false;
+        const result = await Promise.race([
+          read({ data: { ...customerLicense.get(), password: sessionPassword.get() } }),
+          new Promise<never>((_, reject) => { watchdog = setTimeout(() => reject(new Error("timeout")), READ_TIMEOUT_MS); }),
+        ]);
+        if (!current()) return false;
         // The last good reading stays on screen while reconnecting.
-        if (!result.ok) { failures.current += 1; setConnected(false); setLinkLost(result.linkLost === true); setError(result.error); return false; }
-        failures.current = 0;
+        if (!result.ok) {
+          failures.current += 1;
+          refusals.current = result.linkLost === true ? refusals.current + 1 : 0;
+          setConnected(false); setLinkLost(refusals.current >= LINK_REFUSALS_NEEDED); setError(result.error);
+          return false;
+        }
+        failures.current = 0; refusals.current = 0;
         setState(result.state); setConnected(true); setLinkLost(false); setError("");
         observeRemoteVersion(result.state.config.version ?? 0);
         observeRemoteSettings(result.state.config);
         return true;
       } catch {
-        if (mounted.current) { failures.current += 1; setConnected(false); setError("Reconnecting to MT5…"); }
+        if (current()) { failures.current += 1; setConnected(false); setError("Reconnecting to MT5…"); }
         return false;
-      } finally { inFlight.current = null; }
+      } finally { clearTimeout(watchdog); if (inFlight.current === request) inFlight.current = null; }
     })();
     inFlight.current = request;
     return request;
@@ -44,17 +60,34 @@ export function useMT5State(enabled: boolean, active: boolean) {
   useEffect(() => {
     if (!enabled) { setConnected(false); setLinkLost(false); setState(null); return; }
     mounted.current = true;
-    failures.current = 0;
+    failures.current = 0; refusals.current = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false;
+    let waiting = false;
     const poll = async () => {
+      waiting = false;
       const ok = await refresh();
-      if (cancelled) return;
+      if (cancelled || waiting) return;
       const retry = RETRY_DELAYS_MS[Math.min(Math.max(failures.current, 1), RETRY_DELAYS_MS.length) - 1] ?? 10_000;
+      waiting = true;
       timer = setTimeout(poll, ok ? (activeRef.current ? 300 : 1500) : retry);
     };
+    // Coming back to the app or back online reconnects at once instead of waiting out a retry delay.
+    const wake = () => {
+      if (cancelled || document.visibilityState === "hidden" || !waiting) return;
+      clearTimeout(timer);
+      void poll();
+    };
     void poll();
-    return () => { cancelled = true; mounted.current = false; clearTimeout(timer); };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    window.addEventListener("pageshow", wake);
+    return () => {
+      cancelled = true; mounted.current = false; clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+      window.removeEventListener("pageshow", wake);
+    };
   }, [enabled, refresh]);
   return { state, error, connected, linkLost, refresh };
 }

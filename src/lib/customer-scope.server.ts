@@ -56,7 +56,12 @@ export async function resolveCustomerScope(data: CustomerRequest, create = false
 
   if (!row) throw new Error("Customer settings are not paired");
   if (row.id === "default" || row.tenant_id !== owner.tenantId) throw new Error("Customer pairing mismatch");
-  if (row.push_url !== MT5_RECEIVER) throw new Error("MT5 receiver pairing mismatch. Pair this customer again.");
+  if (row.push_url !== MT5_RECEIVER) {
+    // The receiver is fixed, so a row holding any other address is repaired in place and keeps its saved link.
+    const { error: repairError } = await db.from("controller_state").update({ push_url: MT5_RECEIVER }).eq("id", row.id).eq("tenant_id", owner.tenantId);
+    if (repairError) throw new TemporaryFailure("Customer settings unavailable");
+    row = { ...row, push_url: MT5_RECEIVER };
+  }
   if (requirePairing && !row.connection_token) {
     throw new Error("MT5 account pairing is missing. Pair this customer with a one-time MT5 link code.");
   }

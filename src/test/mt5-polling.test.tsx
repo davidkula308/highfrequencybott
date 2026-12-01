@@ -58,12 +58,51 @@ describe("authenticated MT5 polling", () => {
     expect(result.current.connected).toBe(true);
     unmount();
   });
-  it("reports a lost link only when MT5 refuses it", async () => {
+  it("asks for a new link only after MT5 refuses the saved one three readings in a row", async () => {
     vi.useFakeTimers();
-    read.mockResolvedValue({ ok: false, linkLost: true, error: "MT5 no longer accepts this link. Pair this customer again with a new link code." });
+    const refused = { ok: false, linkLost: true, error: "MT5 no longer accepts this link. Pair this customer again with a new link code." };
+    read.mockResolvedValue(refused);
     const { result, unmount } = renderHook(() => useMT5State(true, false));
     await act(async () => { await Promise.resolve(); });
+    expect(result.current.linkLost).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(result.current.linkLost).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(read).toHaveBeenCalledTimes(3);
     expect(result.current.linkLost).toBe(true);
+    unmount();
+  });
+  it("keeps the link and reconnects by itself after a single refusal", async () => {
+    vi.useFakeTimers();
+    read.mockResolvedValueOnce({ ok: false, linkLost: true, error: "refused" }).mockResolvedValue({ ok: true, state });
+    const { result, unmount } = renderHook(() => useMT5State(true, false));
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.linkLost).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(result.current.connected).toBe(true);
+    expect(result.current.linkLost).toBe(false);
+    unmount();
+  });
+  it("abandons a reading that never answers and keeps polling", async () => {
+    vi.useFakeTimers();
+    read.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue({ ok: true, state });
+    const { result, unmount } = renderHook(() => useMT5State(true, false));
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(result.current.connected).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(result.current.connected).toBe(true);
+    unmount();
+  });
+  it("reconnects at once when the customer comes back to the app", async () => {
+    vi.useFakeTimers();
+    read.mockResolvedValueOnce({ ok: false, linkLost: false, error: "Reconnecting to MT5…" }).mockResolvedValue({ ok: true, state });
+    const { result, unmount } = renderHook(() => useMT5State(true, false));
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.connected).toBe(false);
+    await act(async () => { window.dispatchEvent(new Event("online")); await Promise.resolve(); });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(result.current.connected).toBe(true);
     unmount();
   });
 });

@@ -85,7 +85,7 @@ export const pushRemoteConfig = createServerFn({ method: "POST" })
       if (!parsed.success) return { ok: false as const, delivered: "failed" as const, error: "Invalid settings" };
       const previous = record(row.config);
       if (isStaleSubmission(previous, parsed.data.updatedAt)) {
-        return { ok: false as const, delivered: "failed" as const, error: "A newer settings revision is already saved", stale: true };
+        return { ok: false as const, delivered: "failed" as const, error: "A newer settings revision is already saved. Tap again to send.", stale: true, savedAt: String(previous["updatedAt"]) };
       }
       const normalized = { ...parsed.data, version: nextRevision(previous, parsed.data.version) };
       const next = { ...previous, ...normalized, customerId: owner.customerId } as Json;
@@ -142,22 +142,21 @@ export const pairMT5Customer = createServerFn({ method: "POST" })
       }
       const pairing = pairingResponseSchema.safeParse(body);
       if (!pairing.success) return { ok: false as const, error: "MT5 returned an unsupported pairing response" };
-      const { data: saved, error } = await db.from("controller_state")
-        .update({ connection_token: pairing.data.token })
-        .eq("id", row.id).eq("tenant_id", owner.tenantId).select("id");
-      if (error || !saved?.length) return { ok: false as const, error: "Could not save this customer's MT5 pairing" };
-
       const target = receiverCredentials({ ...row, connection_token: pairing.data.token });
       if (!target) return { ok: false as const, error: "MT5 account pairing is unavailable" };
-      // The link is saved now; only MT5 refusing it fails the pairing. A busy MT5 is retried by the regular readings.
+      // The new link replaces the saved one only if MT5 does not refuse it; a busy MT5 is retried by the regular readings.
       try {
         const check = await receiverRequest(target);
         const checkBody: unknown = await check.json().catch(() => null);
         if (!check.ok) {
           const failure = classifyMT5Failure(check.status, checkBody);
-          if (failure.linkLost) return { ok: false as const, error: failure.error };
+          if (failure.linkLost) return { ok: false as const, error: row.connection_token ? "MT5 refused that new link code, so the saved link was kept." : failure.error };
         }
-      } catch { /* saved link kept */ }
+      } catch { /* MT5 issued this link a moment ago; it is saved and the readings retry */ }
+      const { data: saved, error } = await db.from("controller_state")
+        .update({ connection_token: pairing.data.token })
+        .eq("id", row.id).eq("tenant_id", owner.tenantId).select("id");
+      if (error || !saved?.length) return { ok: false as const, error: "Could not save this customer's MT5 pairing" };
       return { ok: true as const };
     } catch (error) {
       return { ok: false as const, error: message(error, "Could not pair this customer with MT5") };

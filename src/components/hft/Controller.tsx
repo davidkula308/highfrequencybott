@@ -447,7 +447,7 @@ export function Controller() {
       </section>
       {licOpen && <LicenseManager onClose={() => setLicOpen(false)} />}
 
-      <SimulatorLink saved={pairingSaved} linkLost={linkLost} onPaired={() => { void refresh(); }} />
+      <SimulatorLink saved={pairingSaved} linkLost={linkLost} connected={connected} onPaired={() => { void refresh(); }} />
 
       <section id="ota" className="panel">
         <div className="flex flex-wrap items-center gap-2">

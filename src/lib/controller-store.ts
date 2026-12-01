@@ -110,6 +110,8 @@ const queue = new DeliveryQueue<Envelope>(async ({ config, credentials, password
       syncStatus.delivered = r.delivered;
       setSync(r.ok && r.delivered === "sent" ? "saved" : "error");
     }
+    // A phone clock behind the last save must not block every later command: move past the saved time.
+    if ("savedAt" in r && typeof r.savedAt === "string" && scopedCustomer === customerId.get()) adoptSavedTime(r.savedAt);
     if (r.ok && editsCustomer === scopedCustomer) {
       for (const key of ACCOUNT_EDIT_FIELDS) if (edits[key] === config[key]) delete edits[key];
     }
@@ -167,6 +169,14 @@ export function observeRemoteSettings(remote: { [K in typeof MT5_REPORTED_FIELDS
   current = { ...now, ...changed } as Config;
   saveLocal(current);
   listeners.forEach((l) => l());
+}
+
+function adoptSavedTime(savedAt: string) {
+  const saved = Date.parse(savedAt);
+  const now = load();
+  if (!Number.isFinite(saved) || saved < Date.parse(now.updatedAt)) return;
+  current = { ...now, updatedAt: new Date(saved).toISOString() };
+  saveLocal(current);
 }
 
 function nextUpdatedAt(previous: string) {
