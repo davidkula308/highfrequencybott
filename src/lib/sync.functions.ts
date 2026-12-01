@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Json } from "@/integrations/supabase/types";
 import { customerRequestSchema, resolveCustomerScope, type ControllerRow } from "./customer-scope.server";
 import { TemporaryFailure } from "./customer-license";
-import { accountEditMismatch, configSubmissionSchema, isStaleSubmission, MT5_RECEIVER, mt5StateSchema, nextRevision } from "./mt5-contract";
+import { accountEditMismatch, classifyMT5Failure, configSubmissionSchema, isStaleSubmission, MT5_RECEIVER, mt5StateSchema, nextRevision } from "./mt5-contract";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -14,12 +14,7 @@ function message(error: unknown, fallback: string) {
 }
 
 function mt5Failure(response: Response, body: unknown) {
-  const code = record(body)["error"];
-  if (response.status === 401 && code === "customer_connection_required") return "MT5 customer pairing is missing or expired. Pair this customer again.";
-  if (response.status === 401) return "MT5 refused the connection key";
-  if (response.status === 403) return "MT5 rejected this customer's license, device or connection scope";
-  if (response.status === 404) return "MT5 customer pairing is unavailable. Update MT5 and try again.";
-  return "MT5 unavailable";
+  return classifyMT5Failure(response.status, body).error;
 }
 
 const pairingResponseSchema = z.object({
@@ -113,14 +108,18 @@ export const readMT5State = createServerFn({ method: "POST" })
       const { row } = await resolveCustomerScope(data);
       const { receiverCredentials, receiverRequest } = await import("./mt5.server");
       const target = receiverCredentials(row);
-      if (!target) return { ok: false as const, error: "MT5 account pairing is unavailable" };
+      if (!target) return { ok: false as const, linkLost: !row.connection_token, error: "MT5 account pairing is unavailable" };
       const response = await receiverRequest(target);
       const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) return { ok: false as const, error: mt5Failure(response, body) };
+      if (!response.ok) return { ok: false as const, ...classifyMT5Failure(response.status, body) };
       const state = mt5StateSchema.safeParse(body);
-      if (!state.success) return { ok: false as const, error: "MT5 returned an unsupported account format" };
+      if (!state.success) return { ok: false as const, linkLost: false, error: "MT5 returned an unsupported account format" };
       return { ok: true as const, state: state.data };
-    } catch (error) { return { ok: false as const, error: message(error, "Connection lost — reconnecting") }; }
+    } catch (error) {
+      // Never-paired customers need a link code; everything else thrown here is retried with the saved link kept.
+      const text = message(error, "Reconnecting to MT5…");
+      return { ok: false as const, linkLost: text.startsWith("MT5 account pairing is missing"), error: text };
+    }
   });
 
 export const pairMT5Customer = createServerFn({ method: "POST" })
@@ -150,10 +149,15 @@ export const pairMT5Customer = createServerFn({ method: "POST" })
 
       const target = receiverCredentials({ ...row, connection_token: pairing.data.token });
       if (!target) return { ok: false as const, error: "MT5 account pairing is unavailable" };
-      const check = await receiverRequest(target);
-      const checkBody: unknown = await check.json().catch(() => null);
-      if (!check.ok) return { ok: false as const, error: mt5Failure(check, checkBody) };
-      if (!mt5StateSchema.safeParse(checkBody).success) return { ok: false as const, error: "MT5 returned an unsupported account format" };
+      // The link is saved now; only MT5 refusing it fails the pairing. A busy MT5 is retried by the regular readings.
+      try {
+        const check = await receiverRequest(target);
+        const checkBody: unknown = await check.json().catch(() => null);
+        if (!check.ok) {
+          const failure = classifyMT5Failure(check.status, checkBody);
+          if (failure.linkLost) return { ok: false as const, error: failure.error };
+        }
+      } catch { /* saved link kept */ }
       return { ok: true as const };
     } catch (error) {
       return { ok: false as const, error: message(error, "Could not pair this customer with MT5") };

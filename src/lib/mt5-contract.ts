@@ -4,6 +4,9 @@ import type { Config } from "./controller-store";
 export const MT5_RECEIVER = "https://metatraderrr.lovable.app/api/public/remote-config";
 export const MT5_PAIRING = "https://metatraderrr.lovable.app/api/public/account-pairing";
 export const ACCOUNT_EDIT_FIELDS = ["balance", "charge", "historyDeposit"] as const;
+export const EXECUTION_FIELDS = ["openStyle", "batchSize", "cooldownAfter", "cooldownAfterSec", "lossSec", "profitSec"] as const;
+/** Settings MT5 reports back, so a change made in MT5 or on another device shows here too. */
+export const MT5_REPORTED_FIELDS = [...EXECUTION_FIELDS, "continuity", "tradesPerWave", "lot", "symbol", "execMode", "outcome"] as const;
 export type AccountEdits = Pick<Config, typeof ACCOUNT_EDIT_FIELDS[number]>;
 
 const finite = z.number().finite();
@@ -21,6 +24,12 @@ export const remoteSettingsSchema = z.object({
   cooldownSec: z.number().nonnegative().max(86400).optional(),
   holdSec: z.number().positive().max(86400).optional(),
   groupIntervalSec: z.number().nonnegative().max(3600).optional(),
+  openStyle: z.enum(["rolling", "batch"]).optional(),
+  batchSize: z.number().int().min(1).max(50).optional(),
+  cooldownAfter: z.number().int().min(0).max(1000).optional(),
+  cooldownAfterSec: z.number().min(0).max(3600).optional(),
+  lossSec: z.number().min(0).max(3600).optional(),
+  profitSec: z.number().min(0).max(3600).optional(),
   profitMin: z.number().nonnegative().max(1000000).optional(),
   profitMax: z.number().nonnegative().max(1000000).optional(),
   startTime: z.string().max(20).optional(),
@@ -78,8 +87,24 @@ export function accountEditMismatch(settings: Record<string, unknown>, state: MT
   return null;
 }
 
+const within = (value: number, min: number, max: number, fallback: number) => Math.min(max, Math.max(min, Number.isFinite(value) ? value : fallback));
+
+/** Execution settings the customer chose or MT5 reported; untouched ones are omitted so MT5 keeps its own saved values. */
+export function executionSettings(config: Config, draft: Config = config) {
+  const out: Partial<Pick<Config, typeof EXECUTION_FIELDS[number]>> = {};
+  if (config.openStyle !== undefined) out.openStyle = config.openStyle;
+  if (draft.batchSize !== undefined) out.batchSize = Math.round(within(draft.batchSize, 1, 50, 6));
+  if (draft.cooldownAfter !== undefined) out.cooldownAfter = Math.round(within(draft.cooldownAfter, 0, 1000, 0));
+  if (draft.cooldownAfterSec !== undefined) out.cooldownAfterSec = within(draft.cooldownAfterSec, 0, 3600, 7);
+  if (draft.lossSec !== undefined) out.lossSec = within(draft.lossSec, 0, 3600, 0);
+  // profitSec 0 is MT5's "automatic timing"; the saved choice, not a half-typed number, switches it.
+  if (config.profitSec !== undefined) out.profitSec = config.profitSec > 0 ? within(draft.profitSec ?? config.profitSec, 0.1, 3600, config.profitSec) : 0;
+  return out;
+}
+
 export function startSettings(config: Config, draft: Config, balance: number) {
   return {
+    ...executionSettings(config, draft),
     botRunning: true, startTime: "", growthBase: balance,
     symbol: config.symbol, lot: Math.max(0.01, draft.lot),
     tradesPerWave: Math.min(100, Math.max(1, Math.round(draft.tradesPerWave))),
@@ -117,6 +142,40 @@ export const mt5StateSchema = z.object({
   }),
   prices: z.array(z.object({ symbol: z.string(), bid: finite, ask: finite })),
   positions: z.array(positionSchema),
-  config: z.object({ botRunning: z.boolean(), version: finite.optional() }),
+  config: z.object({
+    botRunning: z.boolean(), version: finite.optional(),
+    // Reported settings are optional extras: an unexpected value is ignored, never a failed reading.
+    openStyle: z.enum(["rolling", "batch"]).optional().catch(undefined),
+    batchSize: z.number().int().min(1).max(50).optional().catch(undefined),
+    cooldownAfter: z.number().int().min(0).max(1000).optional().catch(undefined),
+    cooldownAfterSec: z.number().min(0).max(3600).optional().catch(undefined),
+    lossSec: z.number().min(0).max(3600).optional().catch(undefined),
+    profitSec: z.number().min(0).max(3600).optional().catch(undefined),
+    continuity: z.enum(["single", "continuous"]).optional().catch(undefined),
+    tradesPerWave: z.number().int().min(1).max(100).optional().catch(undefined),
+    lot: z.number().positive().max(100000).optional().catch(undefined),
+    symbol: z.string().min(1).max(100).optional().catch(undefined),
+    execMode: z.enum(["buy", "sell", "both", "candle", "winlose"]).optional().catch(undefined),
+    outcome: z.enum(["win", "winlose"]).optional().catch(undefined),
+  }),
 });
 export type MT5State = z.infer<typeof mt5StateSchema>;
+
+const LINK_REFUSALS = ["customer_connection_expired", "customer_scope_denied", "customer_device_required"];
+
+/** Only MT5's explicit refusal of this customer's link ends it; every other failure is temporary and retried. */
+export function classifyMT5Failure(status: number, body: unknown) {
+  const raw = body && typeof body === "object" ? (body as Record<string, unknown>)["error"] : undefined;
+  const code = typeof raw === "string" ? raw : "";
+  if (status === 401 && code === "customer_connection_required") return { linkLost: true, error: "MT5 no longer accepts this link. Pair this customer again with a new link code." };
+  if (status === 403 && (LINK_REFUSALS.includes(code) || /^License (revoked|suspended|expired)/.test(code))) {
+    return { linkLost: true, error: /^License/.test(code) ? "MT5 reports this license is no longer active." : "MT5 rejected this customer's link. Pair this customer again with a new link code." };
+  }
+  if (status === 401) return { linkLost: false, error: "MT5 refused the connection key" };
+  if (status === 400) {
+    const fields = body && typeof body === "object" ? (body as Record<string, unknown>)["fields"] : undefined;
+    const names = Array.isArray(fields) ? fields.filter((f): f is string => typeof f === "string" && /^[A-Za-z]{1,40}$/.test(f)).slice(0, 5) : [];
+    return { linkLost: false, error: names.length ? `MT5 did not accept: ${names.join(", ")}` : "MT5 did not accept these settings" };
+  }
+  return { linkLost: false, error: "Reconnecting to MT5…" };
+}

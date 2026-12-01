@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const { read } = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: () => read }));
 vi.mock("@/lib/sync.functions", () => ({ readMT5State: vi.fn() }));
-vi.mock("@/lib/controller-store", () => ({ sessionPassword: { get: () => "test-only-password" }, observeRemoteVersion: vi.fn() }));
+vi.mock("@/lib/controller-store", () => ({ sessionPassword: { get: () => "test-only-password" }, observeRemoteVersion: vi.fn(), observeRemoteSettings: vi.fn() }));
 vi.mock("@/lib/customer-id", () => ({ customerLicense: { get: () => ({ key: "test-license", customerId: "CUS-A", deviceId: "DEV-AAAA-BBBB" }) } }));
 import { useMT5State } from "@/lib/use-mt5-state";
 
@@ -37,6 +37,33 @@ describe("authenticated MT5 polling", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
     expect(result.current.connected).toBe(true);
     expect(result.current.state?.account.equity).toBe(1000.6);
+    unmount();
+  });
+  it("keeps the last reading through 503s and timeouts, retrying after 1s, 2s, 5s then 10s", async () => {
+    vi.useFakeTimers();
+    read.mockResolvedValueOnce({ ok: true, state })
+      .mockResolvedValueOnce({ ok: false, linkLost: false, error: "Reconnecting to MT5…" })
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({ ok: false, linkLost: false, error: "Reconnecting to MT5…" })
+      .mockResolvedValueOnce({ ok: false, linkLost: false, error: "Reconnecting to MT5…" })
+      .mockResolvedValue({ ok: true, state });
+    const { result, unmount } = renderHook(() => useMT5State(true, true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(read).toHaveBeenCalledTimes(2);
+    for (const [wait, calls] of [[999, 2], [1, 3], [1999, 3], [1, 4], [4999, 4], [1, 5], [9999, 5], [1, 6]] as const) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(wait); });
+      expect(read).toHaveBeenCalledTimes(calls);
+      if (calls < 6) { expect(result.current.linkLost).toBe(false); expect(result.current.state?.account.balance).toBe(1000); }
+    }
+    expect(result.current.connected).toBe(true);
+    unmount();
+  });
+  it("reports a lost link only when MT5 refuses it", async () => {
+    vi.useFakeTimers();
+    read.mockResolvedValue({ ok: false, linkLost: true, error: "MT5 no longer accepts this link. Pair this customer again with a new link code." });
+    const { result, unmount } = renderHook(() => useMT5State(true, false));
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.linkLost).toBe(true);
     unmount();
   });
 });

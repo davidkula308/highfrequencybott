@@ -63,3 +63,9 @@
 ## 3 wins : 1 small loss pattern
 - [x] HFT's WIN & LOSE option is now 3W:1L (one loser per 4 trades, never back to back); 71 tests pass.
 - [ ] MT5 project decides the real closes for both remote and admin trades; it needs the matching 3W:1L small-loss rule there.
+
+## Shared execution modes and durable MT5 link
+- [x] Rolling/Batch opening mode, trades per batch, cooldown after N trades, cooldown duration and loss/profit timing, sent through the existing MT5 connection only when chosen.
+- [x] MT5-reported settings are adopted here; temporary MT5 failures keep the saved link and retry at 1s, 2s, 5s, 10s.
+- [ ] MT5 project: report its Admin execution settings in the remote-config reading so Admin changes show here (prompt in /mnt/documents/mt5-report-admin-settings-prompt.md).
+- [ ] Live check of Rolling/Batch/cooldown/timing on the user's activated, paired device.

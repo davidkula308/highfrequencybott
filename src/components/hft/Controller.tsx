@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { useMT5State } from "@/lib/use-mt5-state";
-import { startSettings, ACCOUNT_EDIT_FIELDS } from "@/lib/mt5-contract";
+import { startSettings, ACCOUNT_EDIT_FIELDS, MT5_REPORTED_FIELDS } from "@/lib/mt5-contract";
 import { Button } from "@/components/ui/button";
 import { SYMBOLS, BROKERS } from "@/lib/symbols";
 import { useConfig, addHistory, hydrateConfig, resetControllerSession, sessionPassword, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
@@ -69,7 +69,7 @@ export function Controller() {
   const [commands, setCommands] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const accountDirty = useRef(new Set<string>());
-  const { state: mt5, connected, error: connectionError, refresh } = useMT5State(!locked, cfg.botRunning);
+  const { state: mt5, connected, linkLost, error: connectionError, refresh } = useMT5State(!locked, cfg.botRunning);
   const quote = mt5?.prices.find((p) => p.symbol === cfg.symbol);
   const live = quote?.bid ?? null;
   const sim = quote?.ask ?? null;
@@ -82,6 +82,14 @@ export function Controller() {
   const stoppingForGrowth = useRef(false);
 
   useEffect(() => { if (ready) setDraft(cfg); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A setting changed in MT5 (or on another device) replaces only that one field being edited here.
+  const reported = useRef<Record<string, unknown>>({});
+  useEffect(() => {
+    const changed: Record<string, unknown> = {};
+    for (const key of MT5_REPORTED_FIELDS) if (reported.current[key] !== cfg[key]) { changed[key] = cfg[key]; reported.current[key] = cfg[key]; }
+    if (Object.keys(changed).length) setDraft((d) => ({ ...d, ...changed }) as Config);
+  }, [cfg]);
 
   useEffect(() => {
     let cancelled = false;
@@ -145,6 +153,10 @@ export function Controller() {
   };
   const live1 = <K extends keyof Config>(k: K, v: Config[K]) => { void update({ [k]: v } as Partial<Config>); setDraft((d) => ({ ...d, [k]: v })); };
 
+  const customTiming = (cfg.profitSec ?? 0) > 0;
+  const batch = cfg.openStyle === "batch";
+  const num = (v: number, min: number, max: number, fallback: number) => Math.min(max, Math.max(min, Number.isFinite(v) ? v : fallback));
+
   const statusTone = actualRunning ? "border-primary bg-primary-soft text-primary" : "border-success bg-success-soft text-success";
 
   if (restoring) return <div className="flex min-h-screen items-center justify-center text-muted-foreground" role="status">{reconnecting ? "Reconnecting to your saved setup… Check your internet connection." : "Restoring your setup…"}</div>;
@@ -201,7 +213,7 @@ export function Controller() {
       {/* Bot */}
       <section className="panel">
         <h2 className="text-2xl font-bold">⚡ High-Frequency Chasing Bot</h2>
-        <p role="status" className={`mt-2 text-sm ${connected ? "text-success" : "text-destructive"}`}>{connected ? "MT5 connected" : connectionError || "Connecting to MT5…"}{!connected && mt5 ? " · Last received values" : ""}</p>
+        <p role="status" className={`mt-2 text-sm ${connected ? "text-success" : linkLost ? "text-destructive" : "text-muted-foreground"}`}>{connected ? "MT5 connected" : linkLost ? connectionError : mt5 ? "Reconnecting… showing the last received values" : connectionError || "Connecting to MT5…"}</p>
         <p className="mt-1 text-muted-foreground">Real market prices + spread-tight entry (~{cfg.entryPips} pips from live price) that steps immediately to live Bid/Ask for fast blue scalps.</p>
         <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-border bg-muted p-4">
           <div><div className="text-sm text-muted-foreground">Live Spot Price</div><div className="font-mono text-lg">{live == null ? "…" : fmt(live, sym.digits)}</div></div>
@@ -254,7 +266,33 @@ export function Controller() {
           <option value="continuous">Continuous HFT Waves</option>
           <option value="single">Single Wave Only</option>
         </select>
-        <p className="mt-2 text-sm text-muted-foreground">Continuous mode is executed by MT5 with overlapping groups of two or three. Single runs use the count, hold time and cadence above.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Trades are opened and closed by MT5 on your connected account. Single runs use the count, hold time and cadence above.</p>
+
+        <h3 className="mt-6 text-xl font-bold">Execution settings</h3>
+        <p className="mt-1 text-sm text-muted-foreground">Shared with MetaTrader 5 Admin: a change made in either place controls the same account.</p>
+        <Label>Opening Mode</Label>
+        <div className="grid grid-cols-2 gap-2">
+          <Opt on={!batch} title="ROLLING" sub="Groups of 2–3, overlapping" onClick={() => live1("openStyle", "rolling")} />
+          <Opt on={batch} title="BATCH" sub="Open together, wait to close" onClick={() => live1("openStyle", "batch")} />
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="col-span-2"><Label>Trades per Batch (1–50)</Label><input aria-label="Trades per batch" type="number" min="1" max="50" step="1" className="field" value={draft.batchSize ?? 6} onChange={(e) => set("batchSize", +e.target.value)} onBlur={() => update({ batchSize: Math.round(num(draft.batchSize ?? 6, 1, 50, 6)) })} /></div>
+          <div><Label>Cooldown After N Trades (0 = off)</Label><input aria-label="Cooldown after opened trades" type="number" min="0" max="1000" step="1" className="field" value={draft.cooldownAfter ?? 0} onChange={(e) => set("cooldownAfter", +e.target.value)} onBlur={() => update({ cooldownAfter: Math.round(num(draft.cooldownAfter ?? 0, 0, 1000, 0)) })} /></div>
+          <div><Label>Cooldown Duration (sec)</Label><input aria-label="Cooldown duration seconds" type="number" min="0" max="3600" step="0.5" className="field" value={draft.cooldownAfterSec ?? 7} onChange={(e) => set("cooldownAfterSec", +e.target.value)} onBlur={() => update({ cooldownAfterSec: num(draft.cooldownAfterSec ?? 7, 0, 3600, 7) })} /></div>
+        </div>
+        <p className="mt-2 text-sm text-muted-foreground">The cooldown pauses new entries only; open trades keep moving and closing.</p>
+        <Label>Trade Timing</Label>
+        <div className="grid grid-cols-2 gap-2">
+          <Opt on={!customTiming} title="AUTOMATIC" sub="MT5 chooses the timing" onClick={() => live1("profitSec", 0)} />
+          <Opt on={customTiming} title="CUSTOM" sub="Set loss and profit seconds" onClick={() => {
+            const next = { lossSec: num(draft.lossSec ?? 1, 0, 3600, 1), profitSec: (draft.profitSec ?? 0) > 0 ? num(draft.profitSec ?? 2, 0.1, 3600, 2) : 2 };
+            void update(next); setDraft((d) => ({ ...d, ...next }));
+          }} />
+        </div>
+        {customTiming && <div className="grid grid-cols-2 gap-2">
+          <div><Label>Seconds in Loss</Label><input aria-label="Seconds in loss" type="number" min="0" max="3600" step="0.1" className="field" value={draft.lossSec ?? 0} onChange={(e) => set("lossSec", +e.target.value)} onBlur={() => update({ lossSec: num(draft.lossSec ?? 0, 0, 3600, 0) })} /></div>
+          <div><Label>Seconds in Profit Before Closing</Label><input aria-label="Seconds in profit before closing" type="number" min="0.1" max="3600" step="0.1" className="field" value={draft.profitSec ?? 2} onChange={(e) => set("profitSec", +e.target.value)} onBlur={() => update({ profitSec: num(draft.profitSec ?? 2, 0.1, 3600, 2) })} /></div>
+        </div>}
 
         <Label>🎯 Expected Account Growth ($, 0 = no limit)</Label>
         <div className="flex flex-wrap gap-2">
@@ -409,7 +447,7 @@ export function Controller() {
       </section>
       {licOpen && <LicenseManager onClose={() => setLicOpen(false)} />}
 
-      <SimulatorLink saved={pairingSaved} />
+      <SimulatorLink saved={pairingSaved} linkLost={linkLost} onPaired={() => { void refresh(); }} />
 
       <section id="ota" className="panel">
         <div className="flex flex-wrap items-center gap-2">

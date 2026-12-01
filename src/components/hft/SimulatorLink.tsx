@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { pairMT5Customer, setPushTarget } from "@/lib/sync.functions";
@@ -9,8 +9,10 @@ import { Button } from "@/components/ui/button";
 
 export const SIMULATOR_PROMPT = `Keep the existing MT5 receiver at /api/public/remote-config. The controller sends its server-only METATRADER_LINK_KEY as Authorization: Bearer <key>; MT5 must compare it with MT5's own REMOTE_CONTROL_KEY, whose value must match. Require X-Account-Token on every GET and POST. Restore /api/public/account-pairing so an activated MT5 customer can generate a five-minute, single-use Remote link code in Admin → Private app connections. Accept POST Authorization: Bearer <REMOTE_CONTROL_KEY> with {"target":"remote","code":"<code>"}; redeem it only for that customer and return {"token":"<new scoped account token>","accountId":"<that customer's account ID>"}. Hash stored tokens and never expose credentials or response bodies to browsers or logs. Resolve the token to that customer's own licensed installation, account, configuration and positions; reject missing or mismatched pairings with no global/default-account fallback. Return 200 {"ok":true} only after accepting a valid settings revision. Continuous mode opens two first, replenishes varying groups of two/three while earlier positions remain open, and uses 0.5–2-second timing. Explicit single runs retain their requested trade count, hold and cadence. GET returns the authoritative account, prices and actual positions. Keep Start/Stop/Close All immediate and drain positions individually on Stop. Do not reset existing customer data or licensing. Publish MT5 and test one paired customer without opening real trades.`;
 
-export function SimulatorLink({ saved = false }: { saved?: boolean }) {
+export function SimulatorLink({ saved = false, linkLost = false, onPaired }: { saved?: boolean; linkLost?: boolean; onPaired?: () => void }) {
   const [hasPairing, setHasPairing] = useState(saved);
+  // Only MT5's own refusal of the link brings the link-code form back; a dropped connection never does.
+  useEffect(() => { if (linkLost) setHasPairing(false); }, [linkLost]);
   const [saving, setSaving] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [code, setCode] = useState("");
@@ -53,6 +55,7 @@ export function SimulatorLink({ saved = false }: { saved?: boolean }) {
           paired("sent");
           setHasPairing(true);
           setCode("");
+          onPaired?.();
           toast.success("Customer paired — MT5 accepted the private account connection");
         } catch { paired("failed"); toast.error("Could not pair this customer with MT5"); }
         finally { setPairing(false); }

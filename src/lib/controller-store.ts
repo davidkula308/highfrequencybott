@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { pushRemoteConfig } from "./sync.functions";
 import { DeliveryQueue } from "./delivery-queue";
-import { submissionConfig, ACCOUNT_EDIT_FIELDS, type AccountEdits } from "./mt5-contract";
+import { submissionConfig, ACCOUNT_EDIT_FIELDS, MT5_REPORTED_FIELDS, type AccountEdits } from "./mt5-contract";
 import { customerId, customerLicense } from "./customer-id";
 import { customerStorageKey, type LicenseCredentials } from "./customer-license";
 
@@ -20,6 +20,14 @@ export type Config = {
   cooldownSec: number;
   holdSec: number;
   groupIntervalSec: number;
+  /** Unset until the customer chooses them or MT5 reports them, so defaults never overwrite MT5. */
+  openStyle?: "rolling" | "batch";
+  batchSize?: number;
+  cooldownAfter?: number;
+  cooldownAfterSec?: number;
+  lossSec?: number;
+  /** 0 = MT5's automatic timing. */
+  profitSec?: number;
   profitMin: number;
   profitMax: number;
   startTime: string;
@@ -85,6 +93,7 @@ export const sessionPassword = { get: () => sessionStorage.getItem(SKEY) || "", 
 export const syncStatus = { state: "idle" as "idle" | "saving" | "saved" | "error", delivered: "off" as "sent" | "failed" | "off", listeners: new Set<() => void>() };
 function setSync(st: typeof syncStatus.state) { syncStatus.state = st; syncStatus.listeners.forEach((l) => l()); }
 const edits: Partial<AccountEdits> = {};
+let lastLocalEdit = 0;
 let editsCustomer = "";
 
 type Envelope = {
@@ -96,6 +105,7 @@ type Envelope = {
 const queue = new DeliveryQueue<Envelope>(async ({ config, credentials, password, customerId: scopedCustomer }) => {
   try {
     const r = await pushRemoteConfig({ data: { ...credentials, password, config: JSON.stringify(config) } });
+    lastLocalEdit = Date.now();
     if (scopedCustomer === customerId.get() && config.version === load().version) {
       syncStatus.delivered = r.delivered;
       setSync(r.ok && r.delivered === "sent" ? "saved" : "error");
@@ -118,6 +128,7 @@ export function resetControllerSession() {
   for (const key of ACCOUNT_EDIT_FIELDS) delete edits[key];
   editsCustomer = "";
   syncStatus.delivered = "off";
+  lastLocalEdit = 0;
   setSync("idle");
   listeners.forEach((l) => l());
 }
@@ -146,6 +157,18 @@ export function observeRemoteVersion(version: number) {
   listeners.forEach((l) => l());
 }
 
+/** Adopt settings changed in MT5 or on another device; a local edit still being sent always wins. */
+export function observeRemoteSettings(remote: { [K in typeof MT5_REPORTED_FIELDS[number]]?: Config[K] | undefined }) {
+  if (!customerId.get() || syncStatus.state === "saving" || Date.now() - lastLocalEdit < 3000) return;
+  const now = load();
+  const changed: Record<string, unknown> = {};
+  for (const key of MT5_REPORTED_FIELDS) if (remote[key] !== undefined && remote[key] !== now[key]) changed[key] = remote[key];
+  if (!Object.keys(changed).length) return;
+  current = { ...now, ...changed } as Config;
+  saveLocal(current);
+  listeners.forEach((l) => l());
+}
+
 function nextUpdatedAt(previous: string) {
   const prior = Date.parse(previous);
   return new Date(Number.isFinite(prior) ? Math.max(Date.now(), prior + 1) : Date.now()).toISOString();
@@ -156,6 +179,7 @@ export function publishConfig(patch: Partial<Config>, immediate = false) {
   const id = customerId.get();
   if (!id) return Promise.resolve({ ok: false, delivered: "failed" as const });
   const previous = load();
+  lastLocalEdit = Date.now();
   const next = { ...previous, ...patch, version: previous.version + 1, updatedAt: nextUpdatedAt(previous.updatedAt) };
   current = next;
   saveLocal(next);
