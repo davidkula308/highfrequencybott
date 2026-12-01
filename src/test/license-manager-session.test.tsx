@@ -18,6 +18,17 @@ async function unlock() {
 }
 
 describe("license-manager access is never remembered", () => {
+  it("submits the customer label when generating a license", async () => {
+    render(<LicenseManager onClose={() => {}} />);
+    await unlock();
+    fireEvent.change(screen.getByLabelText("Customer name / note"), { target: { value: "Customer North" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await waitFor(() => expect(manage).toHaveBeenCalledTimes(2));
+    const request = manage.mock.calls[1]?.[0] as { data: { action: string } } | undefined;
+    expect(request).toBeDefined();
+    expect(JSON.parse(request?.data.action ?? "{}")).toMatchObject({ op: "create", label: "Customer North" });
+  });
+
   it("requires a fresh identifier on reopening and never writes manager credentials to storage", async () => {
     const writes = vi.spyOn(Storage.prototype, "setItem");
     const view = render(<LicenseManager onClose={() => {}} />);

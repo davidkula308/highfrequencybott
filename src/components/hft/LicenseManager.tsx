@@ -76,7 +76,7 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
     <Shell onClose={close}>
       <div className="space-y-2 rounded-xl border border-border p-3">
         <div className="font-bold">➕ Generate license key</div>
-        <input className="field" placeholder="Customer name / note" value={label} onChange={(e) => setLabel(e.target.value)} />
+        <input aria-label="Customer name / note" className="field" placeholder="Customer name / note" value={label} onChange={(e) => setLabel(e.target.value)} />
         <label className="block text-sm font-medium" htmlFor="license-app">License apps</label>
         <select id="license-app" className="field" value={appId} onChange={(e) => setAppId(e.target.value)}><option value="all">All four apps</option>{CONNECTED_APPS.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
         <label className="block text-sm font-medium" htmlFor="existing-customer">Existing Customer ID (optional)</label>
@@ -101,13 +101,14 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
       <div className="space-y-2">
         {shown.map((l) => (
           <div key={l.id} className="space-y-2 rounded-xl border border-border p-3 text-sm">
-            <div className="flex items-center justify-between gap-2">
-              <code className="font-mono text-base font-bold">{l.license_key}</code>
+            <div className="break-words text-base font-bold text-foreground">{l.label.trim() || "Unnamed license"}</div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <code className="break-all font-mono text-base font-bold">{l.license_key}</code>
               <button className="chip" onClick={() => { navigator.clipboard.writeText(`License key: ${l.license_key}\nCustomer ID: ${l.customer_id}`); toast.success("License and Customer ID copied"); }}>Copy Key + ID</button>
             </div>
             <div className="break-all font-mono text-primary">Customer ID: {l.customer_id}</div>
             <div className="text-muted-foreground">Used in: {l.apps.length ? l.apps.map((a) => CONNECTED_APPS.find((x) => x.id === a)?.name ?? a).join(", ") : "No apps yet"}</div>
-            <div className="text-muted-foreground">{l.label || "—"} · app <b>{l.app_id}</b> · <b className={state(l) === "active" ? "text-success" : "text-destructive"}>{state(l)}</b></div>
+            <div className="text-muted-foreground">app <b>{l.app_id}</b> · <b className={state(l) === "active" ? "text-success" : "text-destructive"}>{state(l)}</b></div>
             <div className="text-muted-foreground">{l.plan === "lifetime" ? "Lifetime" : `Expires ${new Date(l.expires_at ?? "").toLocaleDateString()}`}</div>
             <div className="break-all text-muted-foreground">Device: {l.device_id ?? "not activated yet"}</div>
             <div className="flex flex-wrap gap-2">
