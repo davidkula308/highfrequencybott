@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { checkLicense, manage, APP_ID, type ManageAction } from "./license.server";
+import { checkLicense, manage, licenseDetails, removeLicenseFromDevice, APP_ID, type ManageAction } from "./license.server";
 import { licenseCredentialsSchema } from "./customer-license";
 
 export const activateLicense = createServerFn({ method: "POST" })
@@ -21,4 +21,25 @@ export const manageLicenses = createServerFn({ method: "POST" })
       const r = await manage(data.identifier, action as ManageAction);
       return r.ok ? { ok: true as const, licenses: JSON.stringify(r.licenses) } : r;
     } catch { return { ok: false as const, error: "Invalid license management request" }; }
+  });
+
+// The customer's own license on this device: readable and removable only after the same server verification as activation.
+export const myLicense = createServerFn({ method: "POST" })
+  .inputValidator((d) => licenseCredentialsSchema.parse(d))
+  .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "no-store");
+    try { return { ok: true as const, ...(await licenseDetails(data)) }; }
+    catch { return { ok: false as const }; }
+  });
+
+export const removeMyLicense = createServerFn({ method: "POST" })
+  .inputValidator((d) => licenseCredentialsSchema.parse(d))
+  .handler(async ({ data }) => {
+    setResponseHeader("Cache-Control", "no-store");
+    try {
+      await removeLicenseFromDevice(data);
+      const { forgetCustomerSetup } = await import("./customer-setup.server");
+      await forgetCustomerSetup(process.env["CUSTOMER_SETUP_SESSION_SECRET"] || "").catch(() => undefined);
+      return { ok: true as const };
+    } catch { return { ok: false as const }; }
   });

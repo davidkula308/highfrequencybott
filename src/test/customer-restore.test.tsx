@@ -4,7 +4,7 @@ import { DEFAULT_CONFIG } from "@/lib/controller-store";
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), push: vi.fn(), hydrate: vi.fn(), setPassword: vi.fn() }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
-vi.mock("@/lib/license.functions", () => ({ manageLicenses: vi.fn() }));
+vi.mock("@/lib/license.functions", () => ({ manageLicenses: vi.fn(), myLicense: vi.fn(async () => ({ ok: false })), removeMyLicense: vi.fn() }));
 vi.mock("@/lib/sync.functions", () => ({ loadRemoteConfig: mocks.load, pushRemoteConfig: mocks.push, changePassword: vi.fn(), lockCustomerSetup: vi.fn(), setPushTarget: vi.fn(), pairMT5Customer: vi.fn() }));
 vi.mock("@/lib/controller-store", async (original) => {
   const actual = await original<typeof import("@/lib/controller-store")>();

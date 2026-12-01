@@ -61,3 +61,11 @@ export function customerStorageKey(kind: "config" | "history", id: string) {
   if (!id.trim()) throw new Error("Activate a customer account first");
   return `hfcb.${kind}.customer.${encodeURIComponent(id.trim())}`;
 }
+
+export type KeyView = "hidden" | "partial" | "full";
+/** How the customer's own key is shown: fully, first and last block only, or not at all. */
+export function maskLicenseKey(key: string, view: KeyView) {
+  if (view === "full") return key;
+  const blocks = key.split("-");
+  return blocks.map((b, i) => view === "partial" && (i === 0 || i === blocks.length - 1) ? b : "•".repeat(b.length)).join("-");
+}

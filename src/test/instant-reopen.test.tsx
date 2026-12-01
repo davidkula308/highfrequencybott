@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const never = () => new Promise<never>(() => {});
 const mocks = vi.hoisted(() => ({ activate: vi.fn(), load: vi.fn(), read: vi.fn() }));
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
-vi.mock("@/lib/license.functions", () => ({ activateLicense: mocks.activate, manageLicenses: vi.fn() }));
+vi.mock("@/lib/license.functions", () => ({ activateLicense: mocks.activate, manageLicenses: vi.fn(), myLicense: vi.fn(async () => ({ ok: false })), removeMyLicense: vi.fn() }));
 vi.mock("@/lib/sync.functions", () => ({ loadRemoteConfig: mocks.load, readMT5State: mocks.read, pushRemoteConfig: vi.fn(), changePassword: vi.fn(), lockCustomerSetup: vi.fn(), setPushTarget: vi.fn(), pairMT5Customer: vi.fn() }));
 import { LicenseGate } from "@/components/hft/LicenseGate";
 import { Controller } from "@/components/hft/Controller";

@@ -125,3 +125,20 @@ export async function manage(identifier: string, input: unknown) {
     })),
   };
 }
+
+/** What a customer may see about the license active on their own device. Verified first, like every customer read. */
+export async function licenseDetails(credentials: LicenseCredentials) {
+  const owner = await authorizeCustomer(credentials);
+  const db = await admin();
+  const { data, error } = await db.from("licenses").select("label, created_at, plan, expires_at").eq("id", owner.licenseId).eq("tenant_id", owner.tenantId).maybeSingle();
+  if (error || !data) throw new TemporaryFailure("License details unavailable");
+  return { label: data.label ?? "", createdAt: data.created_at, plan: data.plan, expiresAt: data.expires_at };
+}
+
+/** A customer giving up their key on this device revokes it; only the license manager can activate it again. */
+export async function removeLicenseFromDevice(credentials: LicenseCredentials) {
+  const owner = await authorizeCustomer(credentials);
+  const db = await admin();
+  const { error } = await db.from("licenses").update({ status: "revoked" }).eq("id", owner.licenseId).eq("tenant_id", owner.tenantId);
+  if (error) throw new TemporaryFailure("Could not remove the license");
+}

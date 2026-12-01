@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { activateLicense } from "@/lib/license.functions";
@@ -6,9 +6,12 @@ import { hardwareDeviceId } from "@/lib/device-id";
 import { customerId, customerLicense } from "@/lib/customer-id";
 import { normalizeLicenseKey, orderLicenseCredentials } from "@/lib/customer-license";
 import { resetControllerSession } from "@/lib/controller-store";
-import { rememberCustomer, whenSavedDataReady } from "@/lib/saved-data";
+import { clearSavedData, rememberCustomer, whenSavedDataReady } from "@/lib/saved-data";
 import { LicenseManager } from "./LicenseManager";
 import { InstallButton } from "./InstallButton";
+
+/** Sends this device back to activation after its key was removed. */
+export const LicenseExit = createContext<() => void>(() => {});
 
 export function LicenseGate({ children }: { children: React.ReactNode }) {
   const fn = useServerFn(activateLicense);
@@ -73,7 +76,12 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
 
-  if (state === "ok") return <>{children}</>;
+  const exit = () => {
+    customerLicense.clear(); clearSavedData(); resetControllerSession();
+    setKey(""); setCid(""); setMsg(""); setState("locked");
+  };
+
+  if (state === "ok") return <LicenseExit.Provider value={exit}>{children}</LicenseExit.Provider>;
   // Nothing to show yet: stay blank rather than flashing the activation form at an activated device.
   if (state === "checking") return <div className="min-h-screen bg-background" />;
   return (

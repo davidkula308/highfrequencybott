@@ -20,6 +20,11 @@ export const customerLicense = {
     localStorage.setItem(CUSTOMER, customerId);
     localStorage.setItem(DEVICE, deviceId);
   },
+  /** Forgets the key and Customer ID; the device ID stays, because it identifies the hardware. */
+  clear() {
+    localStorage.removeItem(KEY);
+    localStorage.removeItem(CUSTOMER);
+  },
 };
 
 export const customerId = {

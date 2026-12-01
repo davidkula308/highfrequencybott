@@ -14,6 +14,7 @@ import { InstallButton } from "./InstallButton";
 import logo from "@/assets/logo.png";
 import { growthReached, clampLosses } from "@/lib/trade-engine";
 import { LicenseManager } from "./LicenseManager";
+import { MyLicense } from "./MyLicense";
 
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }).replace(/,/g, " ");
 const APP_VERSION = "v3.0.0";
@@ -452,6 +453,8 @@ export function Controller() {
         </div>
         
       </section>
+
+      <MyLicense />
 
       <section className="panel">
         <button className="btn-primary w-full py-3" onClick={() => setLicOpen(true)}>🛡️ License Management</button>
