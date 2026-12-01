@@ -6,6 +6,7 @@ import { hardwareDeviceId } from "@/lib/device-id";
 import { customerId, customerLicense } from "@/lib/customer-id";
 import { normalizeLicenseKey, orderLicenseCredentials } from "@/lib/customer-license";
 import { resetControllerSession } from "@/lib/controller-store";
+import { rememberCustomer, whenSavedDataReady } from "@/lib/saved-data";
 import { LicenseManager } from "./LicenseManager";
 import { InstallButton } from "./InstallButton";
 
@@ -29,6 +30,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
         const previous = customerId.get();
         if (previous && previous !== r.customerId) resetControllerSession();
         customerLicense.save(k, r.customerId, d);
+        rememberCustomer(r.customerId);
         setCid(r.customerId); setKey(k); setState("ok");
       } else if (saved && r.code === "unavailable") {
         setState("ok");
@@ -46,9 +48,12 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const saved = customerLicense.get();
     const device = saved.deviceId ? Promise.resolve(saved.deviceId) : hardwareDeviceId();
-    device.then((d) => {
+    Promise.all([device, whenSavedDataReady()]).then(([d]) => {
       setDev(d);
       setKey(saved.key); setCid(saved.customerId);
+      // An activated device opens at once on its saved activation (display only); the server check
+      // still runs straight away and closes access if the license was expired, revoked or reset.
+      if (saved.key && saved.customerId && saved.deviceId) setState("ok");
       if (saved.key && saved.customerId) void check(saved.key, saved.customerId, d, true);
       else setState("locked");
     }).catch(() => { setMsg("Could not identify this device. Please try again."); setState("locked"); });
@@ -69,6 +74,8 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
   }, [state]);
 
   if (state === "ok") return <>{children}</>;
+  // Nothing to show yet: stay blank rather than flashing the activation form at an activated device.
+  if (state === "checking") return <div className="min-h-screen bg-background" />;
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-5 bg-background p-5">
       {mgr && <LicenseManager onClose={() => setMgr(false)} />}
@@ -79,7 +86,7 @@ export function LicenseGate({ children }: { children: React.ReactNode }) {
           <div className="text-xl font-bold">Device Activation Required</div>
           <p className="mt-2 text-sm text-muted-foreground">This installation is locked to this hardware device. Enter the <b className="text-foreground">Customer ID</b> and license key supplied by admin.</p>
         </div>
-        {state === "checking" ? <div className="text-muted-foreground">Checking license…</div> : <>
+        {<>
           <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background p-4 text-left">
             <div className="min-w-0">
               <div className="text-xs font-semibold uppercase text-muted-foreground">Hardware Device ID</div>

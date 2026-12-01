@@ -13,6 +13,7 @@ import { Toaster } from "@/components/ui/sonner";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { isFreshLaunch, launchDestination } from "../lib/launch";
 
 function NotFoundComponent() {
   return (
@@ -125,6 +126,11 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const router = useRouter();
+  useEffect(() => {
+    const to = launchDestination(window.location.pathname, isFreshLaunch());
+    if (to) void router.navigate({ to, replace: true });
+  }, [router]);
 
   return (
     <QueryClientProvider client={queryClient}>

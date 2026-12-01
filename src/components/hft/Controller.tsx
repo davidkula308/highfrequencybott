@@ -8,6 +8,7 @@ import { SYMBOLS, BROKERS } from "@/lib/symbols";
 import { useConfig, addHistory, hydrateConfig, resetControllerSession, sessionPassword, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
 import { customerLicense, customerId } from "@/lib/customer-id";
 import { loadRemoteConfig, changePassword, lockCustomerSetup } from "@/lib/sync.functions";
+import { readSaved, writeSaved, dropSaved, whenSavedDataReady, savedKeys, type SavedSetup } from "@/lib/saved-data";
 import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
 import logo from "@/assets/logo.png";
@@ -96,6 +97,13 @@ export function Controller() {
     // A saved setup is never dropped because the server could not be reached: keep retrying.
     // Only a real answer from the server (unlock needed, license rejected) shows the unlock form.
     const restore = async () => {
+      // Reopen: a setup this device already unlocked shows at once with its saved data, then is
+      // re-verified in the background; the server still decides whether access continues.
+      await whenSavedDataReady();
+      if (cancelled) return;
+      const id = customerId.get();
+      const saved = readSaved<SavedSetup>(savedKeys.setup(id));
+      if (saved) { setPairingSaved(saved.hasPairing === true); setLocked(false); setRestoring(false); }
       for (let wait = 1000; !cancelled; wait = Math.min(wait * 2, 15_000)) {
         let retry = false;
         try {
@@ -105,9 +113,11 @@ export function Controller() {
             const remote = JSON.parse(result.config || "{}") as Partial<Config>;
             hydrateConfig(remote); setDraft((d) => ({ ...d, ...remote }));
             sessionPassword.set(""); setPairingSaved(result.hasPairing); setLocked(false);
+            writeSaved<SavedSetup>(savedKeys.setup(id), { hasPairing: result.hasPairing });
             break;
           }
           retry = result.temporary === true;
+          if (!retry) { dropSaved(savedKeys.setup(id)); dropSaved(savedKeys.mt5(id)); setLocked(true); }
         } catch { retry = true; }
         if (!retry || cancelled) break;
         setReconnecting(true);
@@ -172,6 +182,7 @@ export function Controller() {
             sessionPassword.set(unlockPw);
             const remote = JSON.parse(r.config || "{}") as Partial<Config>;
             if (Object.keys(remote).length) { hydrateConfig(remote); setDraft((d) => ({ ...d, ...remote })); }
+            writeSaved<SavedSetup>(savedKeys.setup(customerId.get()), { hasPairing: r.hasPairing });
             setPairingSaved(r.hasPairing); setLocked(false); setUnlockPw("");
           } catch { toast.error("Could not reach the server"); } finally { setUnlocking(false); }
         }}>
@@ -203,7 +214,7 @@ export function Controller() {
           <span className="chip font-mono text-sm">{customerId.get()}</span>
           <Button variant="outline" disabled={unlocking} onClick={async () => {
             setUnlocking(true);
-            try { await lockFn(); resetControllerSession(); setLocked(true); }
+            try { await lockFn(); const id = customerId.get(); dropSaved(savedKeys.setup(id)); dropSaved(savedKeys.mt5(id)); resetControllerSession(); setLocked(true); }
             catch { toast.error("Could not clear saved access. Check your connection and retry."); }
             finally { setUnlocking(false); }
           }}>🔒 Lock</Button>
@@ -213,7 +224,7 @@ export function Controller() {
       {/* Bot */}
       <section className="panel">
         <h2 className="text-2xl font-bold">⚡ High-Frequency Chasing Bot</h2>
-        <p role="status" className={`mt-2 text-sm ${connected ? "text-success" : linkLost ? "text-destructive" : "text-muted-foreground"}`}>{connected ? "MT5 connected" : linkLost ? connectionError : mt5 ? "Reconnecting… showing the last received values" : connectionError || "Connecting to MT5…"}</p>
+        <p role="status" className={`mt-2 text-sm ${connected ? "text-success" : linkLost ? "text-destructive" : "text-muted-foreground"}`}>{connected ? "MT5 connected" : linkLost ? connectionError : mt5 ? (connectionError ? "Reconnecting… showing the last received values" : "MT5 link saved") : connectionError || "Connecting to MT5…"}</p>
         <p className="mt-1 text-muted-foreground">Real market prices + spread-tight entry (~{cfg.entryPips} pips from live price) that steps immediately to live Bid/Ask for fast blue scalps.</p>
         <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-border bg-muted p-4">
           <div><div className="text-sm text-muted-foreground">Live Spot Price</div><div className="font-mono text-lg">{live == null ? "…" : fmt(live, sym.digits)}</div></div>
@@ -447,7 +458,7 @@ export function Controller() {
       </section>
       {licOpen && <LicenseManager onClose={() => setLicOpen(false)} />}
 
-      <SimulatorLink saved={pairingSaved} linkLost={linkLost} connected={connected} onPaired={() => { void refresh(); }} />
+      <SimulatorLink saved={pairingSaved} linkLost={linkLost} connected={connected} retrying={connectionError !== ""} onPaired={() => { void refresh(); }} />
 
       <section id="ota" className="panel">
         <div className="flex flex-wrap items-center gap-2">

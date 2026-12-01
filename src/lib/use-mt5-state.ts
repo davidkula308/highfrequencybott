@@ -3,7 +3,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { readMT5State } from "./sync.functions";
 import { sessionPassword, observeRemoteVersion, observeRemoteSettings } from "./controller-store";
 import { customerLicense } from "./customer-id";
-import type { MT5State } from "./mt5-contract";
+import { mt5StateSchema, type MT5State } from "./mt5-contract";
+import { readSaved, writeSaved, savedKeys } from "./saved-data";
 
 /** Wait before each retry after a failed reading: 1 s, 2 s, 5 s, then every 10 s. */
 export const RETRY_DELAYS_MS = [1000, 2000, 5000, 10_000] as const;
@@ -46,6 +47,7 @@ export function useMT5State(enabled: boolean, active: boolean) {
         }
         failures.current = 0; refusals.current = 0;
         setState(result.state); setConnected(true); setLinkLost(false); setError("");
+        writeSaved(savedKeys.mt5(customerLicense.get().customerId), result.state);
         observeRemoteVersion(result.state.config.version ?? 0);
         observeRemoteSettings(result.state.config);
         return true;
@@ -60,6 +62,9 @@ export function useMT5State(enabled: boolean, active: boolean) {
   useEffect(() => {
     if (!enabled) { setConnected(false); setLinkLost(false); setState(null); return; }
     mounted.current = true;
+    // Reopen: show this customer's last reading at once; the first poll below replaces it silently.
+    const saved = mt5StateSchema.safeParse(readSaved(savedKeys.mt5(customerLicense.get().customerId)));
+    if (saved.success) setState((now) => now ?? saved.data);
     failures.current = 0; refusals.current = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false;

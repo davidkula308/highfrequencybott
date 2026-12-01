@@ -12,6 +12,7 @@ vi.mock("@/lib/controller-store", async (original) => {
 });
 vi.mock("@/lib/use-mt5-state", () => ({ useMT5State: () => ({ state: null, connected: false, error: "", refresh: vi.fn() }) }));
 import { Controller } from "@/components/hft/Controller";
+import { clearSavedData } from "@/lib/saved-data";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -19,7 +20,7 @@ beforeEach(() => {
   localStorage.setItem("hfcb.customer-id", "CUSTOMER-A");
   localStorage.setItem("hfcb.device-id", "DEVICE-A");
 });
-afterEach(() => { cleanup(); localStorage.clear(); });
+afterEach(() => { cleanup(); clearSavedData(); localStorage.clear(); });
 
 describe("returning customer setup", () => {
   it("restores saved configuration and pairing without another password or trade submission", async () => {

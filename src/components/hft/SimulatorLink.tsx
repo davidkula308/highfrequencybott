@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 
 export const SIMULATOR_PROMPT = `Keep the existing MT5 receiver at /api/public/remote-config. The controller sends its server-only METATRADER_LINK_KEY as Authorization: Bearer <key>; MT5 must compare it with MT5's own REMOTE_CONTROL_KEY, whose value must match. Require X-Account-Token on every GET and POST. Restore /api/public/account-pairing so an activated MT5 customer can generate a five-minute, single-use Remote link code in Admin → Private app connections. Accept POST Authorization: Bearer <REMOTE_CONTROL_KEY> with {"target":"remote","code":"<code>"}; redeem it only for that customer and return {"token":"<new scoped account token>","accountId":"<that customer's account ID>"}. Hash stored tokens and never expose credentials or response bodies to browsers or logs. Resolve the token to that customer's own licensed installation, account, configuration and positions; reject missing or mismatched pairings with no global/default-account fallback. Return 200 {"ok":true} only after accepting a valid settings revision. Continuous mode opens two first, replenishes varying groups of two/three while earlier positions remain open, and uses 0.5–2-second timing. Explicit single runs retain their requested trade count, hold and cadence. GET returns the authoritative account, prices and actual positions. Keep Start/Stop/Close All immediate and drain positions individually on Stop. Do not reset existing customer data or licensing. Publish MT5 and test one paired customer without opening real trades.`;
 
-export function SimulatorLink({ saved = false, linkLost = false, connected = false, onPaired }: { saved?: boolean; linkLost?: boolean; connected?: boolean; onPaired?: () => void }) {
+export function SimulatorLink({ saved = false, linkLost = false, connected = false, retrying = true, onPaired }: { saved?: boolean; linkLost?: boolean; connected?: boolean; retrying?: boolean; onPaired?: () => void }) {
   const [hasPairing, setHasPairing] = useState(saved);
   // Only MT5's own repeated refusal of the link brings the link-code form back; a dropped connection never does.
   useEffect(() => { if (linkLost) setHasPairing(false); }, [linkLost]);
@@ -37,7 +37,7 @@ export function SimulatorLink({ saved = false, linkLost = false, connected = fal
       <p className="mt-1 text-muted-foreground">MT5 reads and commands use only this customer's server-verified account pairing.</p>
       <div className="mt-3 flex items-center gap-2 text-sm">
         <span className={`h-2.5 w-2.5 rounded-full ${connected ? "bg-success" : linkLost ? "bg-destructive" : "bg-muted-foreground"}`} />
-        <span role="status">{connected ? "MT5 connected — link saved" : linkLost ? "MT5 refused this link. Pair again with a new link code." : hasPairing ? "Reconnecting automatically… your link is saved" : delivered === "failed" ? "MT5 did not accept the last request" : "Not paired with MT5 yet"}</span>
+        <span role="status">{connected ? "MT5 connected — link saved" : linkLost ? "MT5 refused this link. Pair again with a new link code." : hasPairing ? (retrying ? "Reconnecting automatically… your link is saved" : "MT5 link saved") : delivered === "failed" ? "MT5 did not accept the last request" : "Not paired with MT5 yet"}</span>
       </div>
       <div className="mt-4 rounded-xl border border-border bg-muted p-3">
         <div className="text-sm text-muted-foreground">Fixed MT5 receiver</div>

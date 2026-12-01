@@ -69,3 +69,7 @@
 - [x] MT5-reported settings are adopted here; temporary MT5 failures keep the saved link and retry at 1s, 2s, 5s, 10s.
 - [ ] MT5 project: report its Admin execution settings in the remote-config reading so Admin changes show here (prompt in /mnt/documents/mt5-report-admin-settings-prompt.md).
 - [ ] Live check of Rolling/Batch/cooldown/timing on the user's activated, paired device.
+
+## Instant reopen
+- [x] Persist loaded data on the device and show it at once on reopen, refreshing silently; activation and unlock stay server-verified. Automated checks pass.
+- [ ] Confirm on the user's activated, paired phone after publication.
