@@ -52,4 +52,4 @@ use the editor.
 - Reopen shows saved data first: `src/lib/saved-data.ts` owns the browser's one persisted QueryClient (localStorage, 30-day maxAge, success-only, never admin/manager/secret keys; gcTime Infinity). Gate and Controller open on saved activation/setup as display only and re-verify in the background; a server rejection still closes access.
 - Saved customer data is cleared only when a different Customer ID activates (`rememberCustomer`) or on explicit Lock, never on reopen; saved keys are customer-scoped.
 - A customer removing their own key (`removeMyLicense`) revokes the license server-side after the usual verification, then clears the saved activation via `LicenseExit`; local data is cleared only after the server confirms, because the key must not keep working on that device without the license manager.
-- A busy or silent MT5 is `temporary`: `deliver` and `command()` resend before showing an error; MT5 ignores a revision it already has.
+- A busy or silent MT5 is `temporary`: `deliver` and `command()` resend before any error; MT5 ignores a repeated revision.
