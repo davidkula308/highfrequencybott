@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG } from "@/lib/controller-store";
 import { submissionConfig } from "@/lib/mt5-contract";
 
@@ -75,5 +75,33 @@ describe("trades always close in profit", () => {
   it("keeps swap and commission charges", () => {
     expect(tradeCharge(-0.12)).toBe(-0.12);
     expect(sc({ ...base, swap: -0.3 }).swap).toBe(-0.3);
+  });
+});
+
+describe("delivery while MT5 is busy or silent", () => {
+  const send = () => pushRemoteConfig({ data: { ...credentials, config: JSON.stringify(submissionConfig(DEFAULT_CONFIG, {}, { botRunning: true })) } });
+  afterEach(() => { vi.useRealTimers(); });
+  it("sends the command again by itself when MT5 does not answer the first time", async () => {
+    vi.useFakeTimers();
+    mocks.request.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce(Response.json({ ok: false, error: "Could not save settings; retry" }, { status: 503 })).mockResolvedValue(Response.json(snapshot(1200)));
+    const pending = send();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await pending).toMatchObject({ ok: true, delivered: "sent" });
+    expect(mocks.request).toHaveBeenCalledTimes(3);
+  });
+  it("reports a still-busy MT5 as temporary, never as a failed account update", async () => {
+    vi.useFakeTimers();
+    mocks.request.mockRejectedValue(new Error("timeout"));
+    const pending = send();
+    await vi.advanceTimersByTimeAsync(5000);
+    const result = await pending;
+    expect(result).toMatchObject({ ok: false, delivered: "failed", temporary: true });
+    expect(result.error).not.toContain("Could not confirm");
+    expect(mocks.request).toHaveBeenCalledTimes(3);
+  });
+  it("does not resend settings MT5 refused", async () => {
+    mocks.request.mockResolvedValue(Response.json({ ok: false, error: "Invalid settings", fields: ["lot"] }, { status: 400 }));
+    expect(await send()).toMatchObject({ ok: false, temporary: false, error: "MT5 did not accept: lot" });
+    expect(mocks.request).toHaveBeenCalledTimes(1);
   });
 });

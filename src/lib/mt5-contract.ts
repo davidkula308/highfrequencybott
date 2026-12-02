@@ -161,6 +161,16 @@ export const mt5StateSchema = z.object({
 });
 export type MT5State = z.infer<typeof mt5StateSchema>;
 
+/** Waits between attempts when MT5 is busy or does not answer; resending the same revision is harmless because MT5 ignores a revision it already has. */
+export const DELIVERY_RETRY_WAITS_MS = [400, 1200] as const;
+/** Waits before the app itself sends a command again after MT5 stayed busy through every server attempt. */
+export const COMMAND_RETRY_WAITS_MS = [1500, 3000] as const;
+export const MT5_BUSY_MESSAGE = "MT5 is busy right now. Nothing was lost — tap again in a moment.";
+/** A busy or unreachable MT5 is retried; a refusal (bad settings, key or link) is reported at once. */
+export function isRetryableDelivery(status: number) {
+  return status >= 500 || status === 429 || status === 408;
+}
+
 const LINK_REFUSALS = ["customer_connection_expired", "customer_scope_denied", "customer_device_required"];
 
 /** Only MT5's explicit refusal of this customer's link ends it; every other failure is temporary and retried. */

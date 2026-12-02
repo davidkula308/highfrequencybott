@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { pushRemoteConfig } from "./sync.functions";
 import { DeliveryQueue } from "./delivery-queue";
-import { submissionConfig, ACCOUNT_EDIT_FIELDS, MT5_REPORTED_FIELDS, type AccountEdits } from "./mt5-contract";
+import { submissionConfig, ACCOUNT_EDIT_FIELDS, MT5_REPORTED_FIELDS, MT5_BUSY_MESSAGE, type AccountEdits } from "./mt5-contract";
 import { customerId, customerLicense } from "./customer-id";
 import { customerStorageKey, type LicenseCredentials } from "./customer-license";
 
@@ -115,10 +115,11 @@ const queue = new DeliveryQueue<Envelope>(async ({ config, credentials, password
     if (r.ok && editsCustomer === scopedCustomer) {
       for (const key of ACCOUNT_EDIT_FIELDS) if (edits[key] === config[key]) delete edits[key];
     }
-    return { ok: r.ok, delivered: r.delivered, error: r.error };
+    return { ok: r.ok, delivered: r.delivered, error: r.error, ...("temporary" in r && r.temporary === true ? { temporary: true } : {}) };
   } catch {
     if (scopedCustomer === customerId.get()) { syncStatus.delivered = "failed"; setSync("error"); }
-    return { ok: false, delivered: "failed" };
+    // The request never reached the server (no signal, phone waking up): safe to send again.
+    return { ok: false, delivered: "failed", temporary: true, error: MT5_BUSY_MESSAGE };
   }
 });
 

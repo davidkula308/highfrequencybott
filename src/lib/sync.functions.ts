@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Json } from "@/integrations/supabase/types";
 import { customerRequestSchema, resolveCustomerScope, type ControllerRow } from "./customer-scope.server";
 import { TemporaryFailure } from "./customer-license";
-import { accountEditMismatch, classifyMT5Failure, configSubmissionSchema, isStaleSubmission, MT5_RECEIVER, mt5StateSchema, nextRevision } from "./mt5-contract";
+import { accountEditMismatch, classifyMT5Failure, configSubmissionSchema, DELIVERY_RETRY_WAITS_MS, isRetryableDelivery, isStaleSubmission, MT5_BUSY_MESSAGE, MT5_RECEIVER, mt5StateSchema, nextRevision } from "./mt5-contract";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -22,23 +22,37 @@ const pairingResponseSchema = z.object({
   accountId: z.string().max(100).optional(),
 });
 
+/** Sends one settings revision to MT5, trying again while MT5 is busy or silent so one slow answer never fails a command. */
 async function deliver(row: ControllerRow, settings: Record<string, unknown>) {
+  const failed = (error: string, temporary = false) => ({ delivered: "failed" as const, temporary, error });
+  let send: () => Promise<Response>;
   try {
     const { receiverCredentials, receiverRequest } = await import("./mt5.server");
     const target = receiverCredentials(row);
-    if (!target) return { delivered: "failed" as const, error: "MT5 account pairing is unavailable" };
+    if (!target) return failed("MT5 account pairing is unavailable");
     // Controller-only appearance stays in the customer row; MT5 receives its own simTheme.
     const { ctrlTheme, ...payload } = settings;
     void ctrlTheme;
-    const response = await receiverRequest(target, payload);
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) return { delivered: "failed" as const, error: mt5Failure(response, body) };
-    const snapshot = mt5StateSchema.safeParse(body);
-    if (!snapshot.success) return { delivered: "failed" as const, error: "MT5 did not return an acknowledged account reading" };
-    const mismatch = accountEditMismatch(settings, snapshot.data);
-    if (mismatch) return { delivered: "failed" as const, error: `MT5 did not apply the requested ${mismatch === "charge" ? "withdrawal total" : mismatch === "historyDeposit" ? "deposit total" : "balance"}. Refresh the account and retry.` };
-    return { delivered: "sent" as const, error: "" };
-  } catch { return { delivered: "failed" as const, error: "Could not confirm the MT5 account update" }; }
+    send = () => receiverRequest(target, payload);
+  } catch { return failed(MT5_BUSY_MESSAGE, true); }
+  for (let attempt = 0; attempt <= DELIVERY_RETRY_WAITS_MS.length; attempt++) {
+    const wait = DELIVERY_RETRY_WAITS_MS[attempt - 1];
+    if (wait !== undefined) await new Promise((done) => setTimeout(done, wait));
+    try {
+      const response = await send();
+      const body: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        if (isRetryableDelivery(response.status)) continue;
+        return failed(mt5Failure(response, body));
+      }
+      const snapshot = mt5StateSchema.safeParse(body);
+      if (!snapshot.success) return failed("MT5 did not return an acknowledged account reading");
+      const mismatch = accountEditMismatch(settings, snapshot.data);
+      if (mismatch) return failed(`MT5 did not apply the requested ${mismatch === "charge" ? "withdrawal total" : mismatch === "historyDeposit" ? "deposit total" : "balance"}. Refresh the account and retry.`);
+      return { delivered: "sent" as const, temporary: false, error: "" };
+    } catch { /* timed out or unreachable: try again */ }
+  }
+  return failed(MT5_BUSY_MESSAGE, true);
 }
 
 export const checkPassword = createServerFn({ method: "POST" })

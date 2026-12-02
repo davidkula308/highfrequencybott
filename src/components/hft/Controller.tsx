@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { useMT5State } from "@/lib/use-mt5-state";
-import { startSettings, ACCOUNT_EDIT_FIELDS, MT5_REPORTED_FIELDS } from "@/lib/mt5-contract";
+import { startSettings, COMMAND_RETRY_WAITS_MS, ACCOUNT_EDIT_FIELDS, MT5_REPORTED_FIELDS } from "@/lib/mt5-contract";
 import { Button } from "@/components/ui/button";
 import { SYMBOLS, BROKERS } from "@/lib/symbols";
 import { useConfig, addHistory, hydrateConfig, resetControllerSession, sessionPassword, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
@@ -133,10 +133,17 @@ export function Controller() {
   async function command(patch: Partial<Config>, message: string) {
     setCommands((n) => n + 1);
     try {
-      const result = await update(patch, true);
-      if (result.ok && result.delivered === "sent") { toast.success(message); await refresh(); return true; }
-      toast.error("error" in result && typeof result.error === "string" && result.error ? result.error : "MT5 did not acknowledge this command. Check the connection.");
-      return false;
+      // A busy or silent MT5 is not a failure: the same command is sent again by itself before anything is shown.
+      for (let attempt = 0; ; attempt++) {
+        const result = await update(patch, true);
+        if (result.ok && result.delivered === "sent") { toast.success(message); await refresh(); return true; }
+        const wait = "temporary" in result && result.temporary === true ? COMMAND_RETRY_WAITS_MS[attempt] : undefined;
+        if (wait === undefined) {
+          toast.error("error" in result && typeof result.error === "string" && result.error ? result.error : "MT5 did not acknowledge this command. Check the connection.");
+          return false;
+        }
+        await new Promise((done) => setTimeout(done, wait));
+      }
     } finally { setCommands((n) => n - 1); }
   }
 
