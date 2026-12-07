@@ -16,7 +16,7 @@ export type Database = {
     Tables: {
       controller_state: {
         Row: {
-          config: Json
+          config: NonNullable<Json>
           connection_token: string
           id: string
           license_id: string | null
@@ -26,8 +26,9 @@ export type Database = {
           tenant_id: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
-          config?: Json
+          config?: NonNullable<Json>
           connection_token?: string
           id: string
           license_id?: string | null
@@ -38,7 +39,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          config?: Json
+          config?: NonNullable<Json>
           connection_token?: string
           id?: string
           license_id?: string | null
@@ -58,6 +59,7 @@ export type Database = {
           last_used_at: string
           license_id: string
         }
+        ComputedFields: never
         Insert: {
           app_id: string
           customer_id: string
@@ -95,6 +97,7 @@ export type Database = {
           customer_id: string
           id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           customer_id: string
@@ -112,6 +115,7 @@ export type Database = {
           id: string
           manager_hash: string
         }
+        ComputedFields: never
         Insert: {
           id: string
           manager_hash: string
@@ -137,6 +141,7 @@ export type Database = {
           status: string
           tenant_id: string | null
         }
+        ComputedFields: never
         Insert: {
           activated_at?: string | null
           app_id?: string
