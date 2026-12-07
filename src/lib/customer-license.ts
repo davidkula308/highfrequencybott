@@ -39,6 +39,9 @@ export const licenseCredentialsSchema = z.object({
 });
 export type LicenseCredentials = z.infer<typeof licenseCredentialsSchema>;
 
+/** The most devices one key may be allowed on. */
+export const MAX_LICENSE_DEVICES = 50;
+
 export const manageActionSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("list") }),
   z.object({
@@ -48,11 +51,14 @@ export const manageActionSchema = z.discriminatedUnion("op", [
     plan: z.enum(["lifetime", "30days", "custom"]),
     days: z.number().int().min(1).max(36500).optional(),
     customerId: z.string().trim().max(100).optional(),
+    devices: z.number().int().min(1).max(MAX_LICENSE_DEVICES).optional(),
   }),
   z.object({ op: z.literal("assignCustomer"), id: z.uuid(), customerId: z.string().trim().min(1).max(100) }),
   z.object({ op: z.literal("setStatus"), id: z.uuid(), status: z.enum(["active", "suspended", "revoked"]) }),
   z.object({ op: z.literal("setPlan"), id: z.uuid(), plan: z.enum(["lifetime", "30days", "custom"]), days: z.number().int().min(1).max(36500).optional() }),
   z.object({ op: z.literal("resetDevice"), id: z.uuid(), deviceId: z.string().trim().max(100).optional() }),
+  z.object({ op: z.literal("setMaxDevices"), id: z.uuid(), devices: z.number().int().min(1).max(MAX_LICENSE_DEVICES) }),
+  z.object({ op: z.literal("removeDevice"), id: z.uuid(), deviceId: z.string().trim().min(1).max(100) }),
   z.object({ op: z.literal("delete"), id: z.uuid() }),
   z.object({ op: z.literal("changeIdentifier"), next: z.string().min(4).max(100) }),
 ]);

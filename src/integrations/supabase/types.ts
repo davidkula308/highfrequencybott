@@ -110,6 +110,39 @@ export type Database = {
         }
         Relationships: []
       }
+      license_devices: {
+        Row: {
+          added_at: string
+          device_id: string
+          last_seen_at: string
+          license_id: string
+          removed_at: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          added_at?: string
+          device_id: string
+          last_seen_at?: string
+          license_id: string
+          removed_at?: string | null
+        }
+        Update: {
+          added_at?: string
+          device_id?: string
+          last_seen_at?: string
+          license_id?: string
+          removed_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "license_devices_license_id_fkey"
+            columns: ["license_id"]
+            isOneToOne: false
+            referencedRelation: "licenses"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       license_settings: {
         Row: {
           id: string
@@ -137,6 +170,7 @@ export type Database = {
           label: string
           last_seen_at: string | null
           license_key: string
+          max_devices: number
           plan: string
           status: string
           tenant_id: string | null
@@ -152,6 +186,7 @@ export type Database = {
           label?: string
           last_seen_at?: string | null
           license_key: string
+          max_devices?: number
           plan?: string
           status?: string
           tenant_id?: string | null
@@ -166,6 +201,7 @@ export type Database = {
           label?: string
           last_seen_at?: string | null
           license_key?: string
+          max_devices?: number
           plan?: string
           status?: string
           tenant_id?: string | null

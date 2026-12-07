@@ -73,7 +73,7 @@ export async function manage(identifier: string, input: unknown) {
         tenantId = customer.id;
       }
       const { error } = await db.from("licenses").insert({
-        license_key: newKey(), app_id: a.appId, tenant_id: tenantId, label: a.label, plan: a.plan, expires_at: expiryFor(a.plan, a.days),
+        license_key: newKey(), app_id: a.appId, tenant_id: tenantId, label: a.label, plan: a.plan, expires_at: expiryFor(a.plan, a.days), max_devices: a.devices ?? 1,
       });
       if (error) return { ok: false as const, error: error.message };
       break;
@@ -98,8 +98,29 @@ export async function manage(identifier: string, input: unknown) {
       break;
     }
     case "resetDevice": {
-      const { error } = await db.from("licenses").update({ device_id: a.deviceId?.trim() || null }).eq("id", a.id);
+      // Clears every registered device; an entered ID becomes the only one, otherwise the next devices to use the key register.
+      const next = a.deviceId?.trim() || null;
+      const { error: clearError } = await db.from("license_devices").delete().eq("license_id", a.id);
+      if (clearError) return { ok: false as const, error: "Could not change device" };
+      if (next) {
+        const { error: addError } = await db.from("license_devices").insert({ license_id: a.id, device_id: next });
+        if (addError) return { ok: false as const, error: "Could not change device" };
+      }
+      const { error } = await db.from("licenses").update({ device_id: next }).eq("id", a.id);
       if (error) return { ok: false as const, error: "Could not change device" };
+      break;
+    }
+    case "setMaxDevices": {
+      // Raising the limit frees a slot for one more device; lowering it never disconnects devices already registered.
+      const { error } = await db.from("licenses").update({ max_devices: a.devices }).eq("id", a.id);
+      if (error) return { ok: false as const, error: "Could not change the number of devices" };
+      break;
+    }
+    case "removeDevice": {
+      const { error } = await db.from("license_devices").delete().eq("license_id", a.id).eq("device_id", a.deviceId);
+      if (error) return { ok: false as const, error: "Could not remove device" };
+      const { data: rest } = await db.from("license_devices").select("device_id").eq("license_id", a.id).is("removed_at", null).order("added_at").limit(1);
+      await db.from("licenses").update({ device_id: rest?.[0]?.device_id ?? null }).eq("id", a.id);
       break;
     }
     case "delete": {
@@ -116,11 +137,13 @@ export async function manage(identifier: string, input: unknown) {
   const { data } = await db.from("licenses").select("*").order("created_at", { ascending: false });
   const { data: customers } = await db.from("license_customers").select("id, customer_id");
   const { data: usages } = await db.from("license_app_usage").select("customer_id, app_id");
+  const { data: devices } = await db.from("license_devices").select("license_id, device_id, added_at, last_seen_at, removed_at").order("added_at");
   return {
     ok: true as const,
     licenses: (data ?? []).map((l) => ({
       ...l,
       customer_id: customers?.find((c) => c.id === l.tenant_id)?.customer_id ?? "",
+      devices: (devices ?? []).filter((d) => d.license_id === l.id).map((d) => ({ id: d.device_id, addedAt: d.added_at, lastSeenAt: d.last_seen_at, removed: !!d.removed_at })),
       apps: [...new Set(usages?.filter((u) => u.customer_id === l.tenant_id).map((u) => u.app_id) ?? [])],
     })),
   };
@@ -130,15 +153,23 @@ export async function manage(identifier: string, input: unknown) {
 export async function licenseDetails(credentials: LicenseCredentials) {
   const owner = await authorizeCustomer(credentials);
   const db = await admin();
-  const { data, error } = await db.from("licenses").select("label, created_at, plan, expires_at").eq("id", owner.licenseId).eq("tenant_id", owner.tenantId).maybeSingle();
+  const { data, error } = await db.from("licenses").select("label, created_at, plan, expires_at, max_devices").eq("id", owner.licenseId).eq("tenant_id", owner.tenantId).maybeSingle();
   if (error || !data) throw new TemporaryFailure("License details unavailable");
-  return { label: data.label ?? "", createdAt: data.created_at, plan: data.plan, expiresAt: data.expires_at };
+  const { count } = await db.from("license_devices").select("device_id", { count: "exact", head: true }).eq("license_id", owner.licenseId).is("removed_at", null);
+  return { label: data.label ?? "", createdAt: data.created_at, plan: data.plan, expiresAt: data.expires_at, maxDevices: data.max_devices, devicesUsed: count ?? 1 };
 }
 
-/** A customer giving up their key on this device revokes it; only the license manager can activate it again. */
+/**
+ * A customer giving up their key on this device. A single-device key is revoked; a key shared by several devices
+ * only blocks this device, so the customer's other devices keep working. Either way only the license manager can allow it again.
+ */
 export async function removeLicenseFromDevice(credentials: LicenseCredentials) {
   const owner = await authorizeCustomer(credentials);
   const db = await admin();
-  const { error } = await db.from("licenses").update({ status: "revoked" }).eq("id", owner.licenseId).eq("tenant_id", owner.tenantId);
+  const { data: license, error: readError } = await db.from("licenses").select("max_devices").eq("id", owner.licenseId).eq("tenant_id", owner.tenantId).maybeSingle();
+  if (readError || !license) throw new TemporaryFailure("Could not remove the license");
+  const { error } = license.max_devices > 1
+    ? await db.from("license_devices").update({ removed_at: new Date().toISOString() }).eq("license_id", owner.licenseId).eq("device_id", credentials.deviceId)
+    : await db.from("licenses").update({ status: "revoked" }).eq("id", owner.licenseId).eq("tenant_id", owner.tenantId);
   if (error) throw new TemporaryFailure("Could not remove the license");
 }

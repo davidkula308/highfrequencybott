@@ -6,7 +6,7 @@ import { customerLicense } from "@/lib/customer-id";
 import { maskLicenseKey, type KeyView } from "@/lib/customer-license";
 import { LicenseExit } from "./LicenseGate";
 
-type Details = { label: string; createdAt: string; plan: string; expiresAt: string | null };
+type Details = { label: string; createdAt: string; plan: string; expiresAt: string | null; maxDevices?: number; devicesUsed?: number };
 const VIEWS: [KeyView, string][] = [["hidden", "Hidden"], ["partial", "Partial"], ["full", "Full"]];
 
 export function MyLicense() {
@@ -25,7 +25,7 @@ export function MyLicense() {
     if (!saved.key || !saved.customerId || !saved.deviceId) return;
     let live = true;
     detailsFn({ data: saved })
-      .then((r) => { if (live && r.ok) setDetails({ label: r.label, createdAt: r.createdAt, plan: r.plan, expiresAt: r.expiresAt }); })
+      .then((r) => { if (live && r.ok) setDetails({ label: r.label, createdAt: r.createdAt, plan: r.plan, expiresAt: r.expiresAt, maxDevices: r.maxDevices, devicesUsed: r.devicesUsed }); })
       .catch(() => undefined);
     return () => { live = false; };
   }, [detailsFn]);
@@ -53,6 +53,10 @@ export function MyLicense() {
         <dd className="font-medium">{date(details?.createdAt)}</dd>
         <dt className="text-muted-foreground">Valid until</dt>
         <dd className="font-medium">{details ? (details.plan === "lifetime" || !details.expiresAt ? "Lifetime" : date(details.expiresAt)) : "—"}</dd>
+        {!!details?.maxDevices && details.maxDevices > 1 && <>
+          <dt className="text-muted-foreground">Devices</dt>
+          <dd className="font-medium">{details.devicesUsed ?? 1} of {details.maxDevices} in use</dd>
+        </>}
       </dl>
       <button type="button" className="chip mt-5 w-full justify-center border-destructive py-3 text-destructive" onClick={() => setConfirming(true)}>Remove this key from this device</button>
 

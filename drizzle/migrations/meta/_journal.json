@@ -29,6 +29,13 @@
       "when": 1795593613588,
       "tag": "0003_licenses",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796680883091,
+      "tag": "0004_license_multi_device",
+      "breakpoints": true
     }
   ]
 }

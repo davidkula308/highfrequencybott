@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { manageLicenses } from "@/lib/license.functions";
-import { CONNECTED_APPS } from "@/lib/customer-license";
+import { CONNECTED_APPS, MAX_LICENSE_DEVICES } from "@/lib/customer-license";
 
-type Lic = { id: string; license_key: string; app_id: string; label: string; status: string; plan: string; expires_at: string | null; device_id: string | null; activated_at: string | null; last_seen_at: string | null; customer_id: string; apps: string[] };
+type Lic = { id: string; license_key: string; app_id: string; label: string; status: string; plan: string; expires_at: string | null; device_id: string | null; activated_at: string | null; last_seen_at: string | null; customer_id: string; apps: string[]; max_devices: number; devices: { id: string; addedAt: string; lastSeenAt: string; removed: boolean }[] };
 
 export function LicenseManager({ onClose }: { onClose: () => void }) {
   const fn = useServerFn(manageLicenses);
@@ -17,6 +17,7 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
   const [existingCustomer, setExistingCustomer] = useState("");
   const [plan, setPlan] = useState("lifetime");
   const [days, setDays] = useState(7);
+  const [devices, setDevices] = useState(1);
   const [filter, setFilter] = useState("all");
   const [showId, setShowId] = useState(false);
   const [newIdent, setNewIdent] = useState("");
@@ -89,7 +90,9 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
           {plan === "custom" && <input className="field w-24" type="number" min={1} value={days} onChange={(e) => setDays(+e.target.value)} />}
           {plan === "custom" && <span className="self-center text-sm text-muted-foreground">days</span>}
         </div>
-        <button className="btn-primary w-full py-2" disabled={busy} onClick={async () => { if (await run({ op: "create", appId, label, plan, days, customerId: existingCustomer.trim() })) { setLabel(""); toast.success("License key and Customer ID issued"); } }}>Generate</button>
+        <label className="block text-sm font-medium" htmlFor="license-devices">Number of devices this key works on</label>
+        <input id="license-devices" className="field w-24" type="number" min={1} max={MAX_LICENSE_DEVICES} value={devices} onChange={(e) => setDevices(+e.target.value)} />
+        <button className="btn-primary w-full py-2" disabled={busy} onClick={async () => { if (await run({ op: "create", appId, label, plan, days, devices: limit(devices), customerId: existingCustomer.trim() })) { setLabel(""); toast.success("License key and Customer ID issued"); } }}>Generate</button>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -110,7 +113,22 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
             <div className="text-muted-foreground">Used in: {l.apps.length ? l.apps.map((a) => CONNECTED_APPS.find((x) => x.id === a)?.name ?? a).join(", ") : "No apps yet"}</div>
             <div className="text-muted-foreground">app <b>{l.app_id}</b> · <b className={state(l) === "active" ? "text-success" : "text-destructive"}>{state(l)}</b></div>
             <div className="text-muted-foreground">{l.plan === "lifetime" ? "Lifetime" : `Expires ${new Date(l.expires_at ?? "").toLocaleDateString()}`}</div>
-            <div className="break-all text-muted-foreground">Device: {l.device_id ?? "not activated yet"}</div>
+            <div className="space-y-1 rounded-lg border border-border p-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">Devices: {l.devices.filter((d) => !d.removed).length} of {l.max_devices}</span>
+                <span className="flex flex-wrap gap-2">
+                  <button className="chip" disabled={busy || l.max_devices >= MAX_LICENSE_DEVICES} onClick={async () => { if (await run({ op: "setMaxDevices", id: l.id, devices: l.max_devices + 1 })) toast.success(`This key now works on ${l.max_devices + 1} devices`); }}>➕ Add another device</button>
+                  <button className="chip" disabled={busy} onClick={() => { const n = prompt("How many devices may use this key?", String(l.max_devices)); if (n && +n >= 1) void run({ op: "setMaxDevices", id: l.id, devices: limit(+n) }); }}>Set number</button>
+                </span>
+              </div>
+              {l.devices.map((d) => (
+                <div key={d.id} className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 break-all font-mono text-muted-foreground">{d.id}{d.removed && <b className="text-destructive"> · removed by customer</b>}</span>
+                  <button className="chip shrink-0" disabled={busy} onClick={() => confirm(d.removed ? "Allow this device to use the key again?" : "Remove this device from the key? It frees the slot for another device.") && run({ op: "removeDevice", id: l.id, deviceId: d.id })}>{d.removed ? "Allow again" : "Remove"}</button>
+                </div>
+              ))}
+              {!l.devices.length && <div className="text-muted-foreground">Not activated on any device yet.</div>}
+            </div>
             <div className="flex flex-wrap gap-2">
               {!l.activated_at && <button className="chip" onClick={() => { const cid = prompt("Existing admin-issued Customer ID:", l.customer_id); if (cid) void run({ op: "assignCustomer", id: l.id, customerId: cid.trim() }); }}>Link customer</button>}
               {l.status !== "active" && <button className="chip" onClick={() => run({ op: "setStatus", id: l.id, status: "active" })}>Activate</button>}
@@ -119,7 +137,7 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
               <button className="chip" onClick={() => run({ op: "setPlan", id: l.id, plan: "lifetime" })}>Lifetime</button>
               <button className="chip" onClick={() => run({ op: "setPlan", id: l.id, plan: "30days" })}>30 days</button>
               <button className="chip" onClick={() => { const d = prompt("Number of days from today:", "7"); if (d && +d > 0) run({ op: "setPlan", id: l.id, plan: "custom", days: +d }); }}>Custom</button>
-              <button className="chip" onClick={() => { const d = prompt("New device ID (leave empty so the next device that enters the key gets registered):", ""); if (d !== null) run({ op: "resetDevice", id: l.id, deviceId: d }); }}>Change device</button>
+              <button className="chip" onClick={() => { const d = prompt("This clears every device on this key. New device ID (leave empty so the next devices that enter the key get registered):", ""); if (d !== null) run({ op: "resetDevice", id: l.id, deviceId: d }); }}>Reset devices</button>
               <button className="chip" onClick={() => confirm("Delete this key permanently?") && run({ op: "delete", id: l.id })}>Delete</button>
             </div>
           </div>
@@ -141,6 +159,8 @@ export function LicenseManager({ onClose }: { onClose: () => void }) {
     </Shell>
   );
 }
+
+const limit = (n: number) => Math.min(MAX_LICENSE_DEVICES, Math.max(1, Math.floor(n) || 1));
 
 function Shell({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   return (
