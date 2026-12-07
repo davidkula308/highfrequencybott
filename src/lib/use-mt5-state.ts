@@ -13,7 +13,9 @@ export const READ_TIMEOUT_MS = 15_000;
 /** MT5 must refuse the saved link this many readings in a row before the app asks for a new link code. */
 export const LINK_REFUSALS_NEEDED = 3;
 
-export function useMT5State(enabled: boolean, active: boolean) {
+export function useMT5State(enabled: boolean, active: boolean, onSavedAt?: (savedAt: string) => void) {
+  const savedAtRef = useRef(onSavedAt);
+  savedAtRef.current = onSavedAt;
   const read = useServerFn(readMT5State);
   const [state, setState] = useState<MT5State | null>(null);
   const [error, setError] = useState("");
@@ -50,6 +52,7 @@ export function useMT5State(enabled: boolean, active: boolean) {
         writeSaved(savedKeys.mt5(customerLicense.get().customerId), result.state);
         observeRemoteVersion(result.state.config.version ?? 0);
         observeRemoteSettings(result.state.config);
+        if ("savedAt" in result && typeof result.savedAt === "string" && result.savedAt) savedAtRef.current?.(result.savedAt);
         return true;
       } catch {
         if (current()) { failures.current += 1; setConnected(false); setError("Reconnecting to MT5…"); }

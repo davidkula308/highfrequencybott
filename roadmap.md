@@ -78,3 +78,9 @@
 - [x] "Reach the target in" 15/30/45/custom minutes: the bot rests when profit is ahead of schedule and resumes by itself; rest-after-N-trades controls beside the growth target.
 - [ ] Pacing runs only while this app is open; MT5 project would need its own pacing for it to hold with the app closed.
 - [ ] Live check on the user's activated, paired device.
+
+## Deriv indices and device mirroring
+- [x] Pair-group switch; Deriv list, live prices, spreads and minimum lots in an MT5-style quotes list.
+- [x] Devices on the same customer mirror settings live; running state and trades already come from MT5.
+- [ ] MetaTrader project must add Deriv symbols and prices (prompt in /mnt/documents/mt5-deriv-indices-prompt.md); until then it treats them as gold.
+- [ ] Live check on two activated devices.

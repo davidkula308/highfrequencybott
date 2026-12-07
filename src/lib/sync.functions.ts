@@ -128,7 +128,9 @@ export const readMT5State = createServerFn({ method: "POST" })
       if (!response.ok) return { ok: false as const, ...classifyMT5Failure(response.status, body) };
       const state = mt5StateSchema.safeParse(body);
       if (!state.success) return { ok: false as const, linkLost: false, error: "MT5 returned an unsupported account format" };
-      return { ok: true as const, state: state.data };
+      // When this customer's settings were last saved, so another device on the same customer can mirror them.
+      const savedAt = record(row.config)["updatedAt"];
+      return { ok: true as const, state: state.data, savedAt: typeof savedAt === "string" ? savedAt : "" };
     } catch (error) {
       // Never-paired customers need a link code; everything else thrown here is retried with the saved link kept.
       const text = message(error, "Reconnecting to MT5…");

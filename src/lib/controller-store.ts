@@ -1,18 +1,22 @@
 import { useEffect, useState, useCallback } from "react";
 import { pushRemoteConfig } from "./sync.functions";
 import { DeliveryQueue } from "./delivery-queue";
-import { submissionConfig, ACCOUNT_EDIT_FIELDS, MT5_REPORTED_FIELDS, MT5_BUSY_MESSAGE, type AccountEdits } from "./mt5-contract";
+import { submissionConfig, remoteSettingsSchema, ACCOUNT_EDIT_FIELDS, MT5_REPORTED_FIELDS, MT5_BUSY_MESSAGE, type AccountEdits } from "./mt5-contract";
+import { SYMBOLS } from "./symbols";
 import { customerId, customerLicense } from "./customer-id";
 import { customerStorageKey, type LicenseCredentials } from "./customer-license";
 
 export type ThemeMode = "auto" | "dark" | "light";
 export type ExecMode = "buy" | "sell" | "both" | "candle" | "winlose";
 export type Outcome = "win" | "winlose";
+export type Market = "standard" | "deriv";
 
 export type Config = {
   execMode: ExecMode;
   outcome: Outcome;
   lossesPerGroup: number;
+  /** Which list the instrument is chosen from; kept on this device, MT5 only receives the symbol. */
+  market: Market;
   symbol: string;
   lot: number;
   entryPips: number;
@@ -64,7 +68,7 @@ export type Config = {
 export type HistoryRow = { id: string; type: "deposit" | "withdrawal" | "reset"; amount: number; note: string; at: string };
 
 export const DEFAULT_CONFIG: Config = {
-  execMode: "both", outcome: "win", lossesPerGroup: 2, symbol: "XAUUSD", lot: 0.01, entryPips: 1.5, tradesPerWave: 6,
+  execMode: "both", outcome: "win", lossesPerGroup: 2, market: "standard", symbol: "XAUUSD", lot: 0.01, entryPips: 1.5, tradesPerWave: 6,
   cooldownSec: 5, holdSec: 20, groupIntervalSec: 3, profitMin: 0.6, profitMax: 1.6, startTime: "", continuity: "continuous", simTheme: "auto", ctrlTheme: "auto",
   logoText: "exness", logoBg: "#FFDE02", logoFg: "#000000", logoImage: "", accountName: "Abdul Hakim",
   company: "Exness Technologies Limited", login: "134683126", server: "Exness-MT5Real", email: "", phone: "",
@@ -174,6 +178,39 @@ export function observeRemoteSettings(remote: { [K in typeof MT5_REPORTED_FIELDS
   current = { ...now, ...changed } as Config;
   saveLocal(current);
   listeners.forEach((l) => l());
+}
+
+/** A symbol outside the standard list is a Deriv index, so both devices show the same market. */
+export function marketOf(symbol: string, chosen: Market): Market {
+  return SYMBOLS.some((s) => s.code === symbol) ? chosen : "deriv";
+}
+
+const idle = () => Boolean(customerId.get()) && syncStatus.state !== "saving" && Date.now() - lastLocalEdit >= 3000;
+
+/** True when another device saved this customer's settings after this device's copy; a local edit still being sent always wins. */
+export function sharedSettingsNewer(savedAt: string | undefined) {
+  if (!savedAt || !idle()) return false;
+  const saved = Date.parse(savedAt);
+  return Number.isFinite(saved) && saved > Date.parse(load().updatedAt);
+}
+
+/** Mirror settings saved by another device on the same customer. Commands and account totals are never copied: MT5 reports those. */
+export function adoptSharedSettings(remote: unknown): Partial<Config> {
+  const parsed = remoteSettingsSchema.strip().safeParse(remote);
+  if (!parsed.success || !sharedSettingsNewer(parsed.data.updatedAt)) return {};
+  const { balance: _b, charge: _c, historyDeposit: _h, botRunning: _r, closeAllNonce: _n, version, updatedAt, ...settings } = parsed.data;
+  void _b; void _c; void _h; void _r; void _n;
+  const now = load();
+  const changed: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(settings)) if (value !== undefined && value !== now[key as keyof Config]) changed[key] = value;
+  if (typeof changed["symbol"] === "string") {
+    const market: Market = SYMBOLS.some((s) => s.code === changed["symbol"]) ? "standard" : "deriv";
+    if (market !== now.market) changed["market"] = market;
+  }
+  current = { ...now, ...changed, version: Math.max(now.version, version ?? 0), updatedAt: updatedAt ?? now.updatedAt } as Config;
+  saveLocal(current);
+  listeners.forEach((l) => l());
+  return changed as Partial<Config>;
 }
 
 function adoptSavedTime(savedAt: string) {

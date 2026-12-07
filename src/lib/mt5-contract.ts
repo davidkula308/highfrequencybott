@@ -9,6 +9,8 @@ export const EXECUTION_FIELDS = ["openStyle", "batchSize", "cooldownAfter", "coo
 export const MT5_REPORTED_FIELDS = [...EXECUTION_FIELDS, "continuity", "tradesPerWave", "lot", "symbol", "execMode", "outcome"] as const;
 /** Growth pacing is decided in this app and never sent: MT5 only receives the resulting Start/Stop commands. */
 export const PACING_FIELDS = ["growthMinutes", "paceStartedAt", "pacePaused"] as const;
+/** Chosen in this app only; MT5's strict receiver must never see them. */
+export const APP_ONLY_FIELDS = [...PACING_FIELDS, "market"] as const;
 export type AccountEdits = Pick<Config, typeof ACCOUNT_EDIT_FIELDS[number]>;
 
 const finite = z.number().finite();
@@ -70,7 +72,7 @@ export const configSubmissionSchema = remoteSettingsSchema.extend({
 
 /** Financial totals are commands only when explicitly edited, never a routine setting. */
 export function submissionConfig(config: Config, edits: Partial<AccountEdits> = {}, commands: Pick<Partial<Config>, "botRunning" | "closeAllNonce"> = {}) {
-  const settings = Object.fromEntries(Object.entries(config).filter(([key]) => !["balance", "charge", "historyDeposit", "customerId", "botRunning", "closeAllNonce", ...PACING_FIELDS].includes(key))) as Omit<Config, typeof ACCOUNT_EDIT_FIELDS[number] | typeof PACING_FIELDS[number] | "botRunning" | "closeAllNonce">;
+  const settings = Object.fromEntries(Object.entries(config).filter(([key]) => !["balance", "charge", "historyDeposit", "customerId", "botRunning", "closeAllNonce", ...APP_ONLY_FIELDS].includes(key))) as Omit<Config, typeof ACCOUNT_EDIT_FIELDS[number] | typeof APP_ONLY_FIELDS[number] | "botRunning" | "closeAllNonce">;
   return { ...settings, swap: tradeCharge(config.swap), commission: tradeCharge(config.commission), ...edits, ...commands };
 }
 
@@ -104,11 +106,11 @@ export function executionSettings(config: Config, draft: Config = config) {
   return out;
 }
 
-export function startSettings(config: Config, draft: Config, balance: number) {
+export function startSettings(config: Config, draft: Config, balance: number, minLot = 0.01) {
   return {
     ...executionSettings(config, draft),
     botRunning: true, startTime: "", growthBase: balance,
-    symbol: config.symbol, lot: Math.max(0.01, draft.lot),
+    symbol: config.symbol, lot: Math.max(minLot, draft.lot),
     tradesPerWave: Math.min(100, Math.max(1, Math.round(draft.tradesPerWave))),
     holdSec: Math.max(1, draft.holdSec), cooldownSec: Math.max(0, draft.cooldownSec),
     groupIntervalSec: Math.max(0, draft.groupIntervalSec),

@@ -5,7 +5,10 @@ import { useMT5State } from "@/lib/use-mt5-state";
 import { startSettings, COMMAND_RETRY_WAITS_MS, ACCOUNT_EDIT_FIELDS, MT5_REPORTED_FIELDS } from "@/lib/mt5-contract";
 import { Button } from "@/components/ui/button";
 import { SYMBOLS, BROKERS } from "@/lib/symbols";
-import { useConfig, addHistory, hydrateConfig, resetControllerSession, sessionPassword, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
+import { allowedLot, DEFAULT_MIN_LOT } from "@/lib/deriv";
+import { useDerivQuotes } from "@/lib/use-deriv-quotes";
+import { DerivQuotes } from "./DerivQuotes";
+import { useConfig, addHistory, hydrateConfig, adoptSharedSettings, sharedSettingsNewer, marketOf, resetControllerSession, sessionPassword, useSyncStatus, type Config, type ThemeMode } from "@/lib/controller-store";
 import { customerLicense, customerId } from "@/lib/customer-id";
 import { loadRemoteConfig, changePassword, lockCustomerSetup } from "@/lib/sync.functions";
 import { readSaved, writeSaved, dropSaved, whenSavedDataReady, savedKeys, type SavedSetup } from "@/lib/saved-data";
@@ -51,7 +54,6 @@ function ThemePicker({ value, onChange, darkSub, lightSub }: { value: ThemeMode;
 export function Controller() {
   const { cfg, update, ready } = useConfig();
   const losses = clampLosses(cfg.lossesPerGroup);
-  const sym = SYMBOLS.find((s) => s.code === cfg.symbol) ?? { code: cfg.symbol, digits: 2, pip: 0.01, contract: 100 };
   const [locked, setLocked] = useState(true);
   const [unlocking, setUnlocking] = useState(false);
   const [restoring, setRestoring] = useState(true);
@@ -71,8 +73,26 @@ export function Controller() {
   const [commands, setCommands] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const accountDirty = useRef(new Set<string>());
-  const { state: mt5, connected, linkLost, error: connectionError, refresh } = useMT5State(!locked, cfg.botRunning);
-  const quote = mt5?.prices.find((p) => p.symbol === cfg.symbol);
+  // Another device on the same customer saved newer settings: copy them here so both screens match.
+  const mirroring = useRef(false);
+  const mirror = (savedAt: string) => {
+    if (mirroring.current || !sharedSettingsNewer(savedAt)) return;
+    mirroring.current = true;
+    void (async () => {
+      try {
+        const r = await loadFn({ data: { ...customerLicense.get(), password: "" } });
+        if (r.ok) { const changed = adoptSharedSettings(JSON.parse(r.config || "{}")); if (Object.keys(changed).length) setDraft((d) => ({ ...d, ...changed })); }
+      } catch { /* the next reading tries again */ } finally { mirroring.current = false; }
+    })();
+  };
+  const { state: mt5, connected, linkLost, error: connectionError, refresh } = useMT5State(!locked, cfg.botRunning, mirror);
+  const market = marketOf(cfg.symbol, cfg.market);
+  const deriv = useDerivQuotes(!locked && market === "deriv");
+  const derivSym = deriv.symbols.find((s) => s.name === cfg.symbol);
+  const derivQuote = derivSym ? deriv.quotes[derivSym.code] : undefined;
+  const sym = SYMBOLS.find((s) => s.code === cfg.symbol) ?? derivSym ?? { digits: 2, pip: 0.01 };
+  const minLot = derivSym?.minLot ?? DEFAULT_MIN_LOT;
+  const quote = mt5?.prices.find((p) => p.symbol === cfg.symbol) ?? derivQuote;
   const live = quote?.bid ?? null;
   const sim = quote?.ask ?? null;
   const positions = mt5?.positions ?? [];
@@ -280,12 +300,25 @@ export function Controller() {
         </div>
 
         <Label>Instrument Symbol</Label>
-        <select className="field" value={cfg.symbol} onChange={(e) => live1("symbol", e.target.value)}>
-          {SYMBOLS.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
-        </select>
+        <div className="mb-2 grid grid-cols-2 gap-2">
+          <Opt on={market === "standard"} title="CURRENT PAIRS" sub="Gold, crypto and forex" onClick={() => { void update({ market: "standard", ...(SYMBOLS.some((s) => s.code === cfg.symbol) ? {} : { symbol: "XAUUSD" }) }); }} />
+          <Opt on={market === "deriv"} title="DERIV VOLATILITY" sub="Live Deriv indices" onClick={() => live1("market", "deriv")} />
+        </div>
+        {market === "standard" ? (
+          <select className="field" value={cfg.symbol} onChange={(e) => live1("symbol", e.target.value)}>
+            {SYMBOLS.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
+          </select>
+        ) : (
+          <DerivQuotes feed={deriv} selected={cfg.symbol} onSelect={(name) => {
+            const min = deriv.symbols.find((s) => s.name === name)?.minLot ?? DEFAULT_MIN_LOT;
+            const lot = allowedLot(draft.lot, min);
+            setDraft((d) => ({ ...d, lot }));
+            void update({ market: "deriv", symbol: name, ...(lot !== cfg.lot ? { lot } : {}) });
+          }} />
+        )}
 
-        <Label>Lot Volume per Trade</Label>
-        <input type="number" step="0.01" min="0.01" className="field" value={draft.lot} onChange={(e) => set("lot", +e.target.value)} onBlur={() => update({ lot: Math.max(0.01, draft.lot) })} />
+        <Label>Lot Volume per Trade{market === "deriv" && derivSym ? ` (minimum ${minLot} for ${derivSym.name})` : ""}</Label>
+        <input aria-label="Lot volume per trade" type="number" step="any" min={minLot} className="field" value={draft.lot} onChange={(e) => set("lot", +e.target.value)} onBlur={() => { const lot = allowedLot(draft.lot, minLot); setDraft((d) => ({ ...d, lot })); void update({ lot }); }} />
         <Label>Entry Distance (Pips)</Label>
         <input type="number" step="0.1" min="0" className="field" value={draft.entryPips} onChange={(e) => set("entryPips", +e.target.value)} onBlur={() => update({ entryPips: draft.entryPips })} />
         <div className="grid grid-cols-2 gap-2">
@@ -362,7 +395,7 @@ export function Controller() {
         </div>
 
         <div className="mt-4 grid grid-cols-3 gap-2">
-          <Button className="h-auto whitespace-normal py-3" disabled={commands > 0 || actualRunning || !connected || balance === undefined} onClick={() => { if (balance !== undefined) void command({ ...startSettings(cfg, draft, balance), growthMinutes: Math.round(num(draft.growthMinutes, 0, 1440, 0)), paceStartedAt: Date.now(), pacePaused: false }, "MT5 acknowledged Start"); }}>▶ Start HFT Bot</Button>
+          <Button className="h-auto whitespace-normal py-3" disabled={commands > 0 || actualRunning || !connected || balance === undefined} onClick={() => { if (balance !== undefined) void command({ ...startSettings(cfg, draft, balance, minLot), growthMinutes: Math.round(num(draft.growthMinutes, 0, 1440, 0)), paceStartedAt: Date.now(), pacePaused: false }, "MT5 acknowledged Start"); }}>▶ Start HFT Bot</Button>
           <Button variant="secondary" className="h-auto whitespace-normal py-3" onClick={() => { void command({ botRunning: false, pacePaused: false }, "MT5 acknowledged Stop"); }}>⏹ Stop Bot</Button>
           <Button className="btn-success h-auto whitespace-normal py-3" onClick={() => { void command({ closeAllNonce: cfg.closeAllNonce + 1 }, "MT5 acknowledged Close All"); }}>💰 Close All Profit</Button>
         </div>
