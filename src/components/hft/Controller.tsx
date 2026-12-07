@@ -55,6 +55,7 @@ export function Controller() {
   const { cfg, update, ready } = useConfig();
   const losses = clampLosses(cfg.lossesPerGroup);
   const [locked, setLocked] = useState(true);
+  const [otaSignal, setOtaSignal] = useState(0);
   const [unlocking, setUnlocking] = useState(false);
   const [restoring, setRestoring] = useState(true);
   const [reconnecting, setReconnecting] = useState(false);
@@ -544,13 +545,14 @@ export function Controller() {
         </div>
         <p className="mt-1 font-mono text-sm text-muted-foreground">Last sync {new Date(cfg.updatedAt).getTime() ? new Date(cfg.updatedAt).toLocaleString() : "never"}</p>
         <button className="btn-primary mt-4 w-full py-3 text-lg" disabled={checking} onClick={async () => {
-          setChecking(true);
-          try { if (await refresh()) toast.success(`MT5 readings refreshed (${APP_VERSION})`); else toast.error("MT5 readings unavailable"); }
+          setChecking(true); setOtaSignal((n) => n + 1);
+          try { if (await refresh()) toast.success(`MT5 readings refreshed (${APP_VERSION}) — fetching app updates`); else toast.error("MT5 readings unavailable"); }
           finally { setChecking(false); }
         }}>{checking ? "Checking…" : "⬇️ CHECK & PULL OTA UPDATES"}</button>
+        <button type="button" className="chip mt-3 w-full justify-center py-3" onClick={() => window.location.reload()}>🔄 Reload App to Latest Version</button>
       </section>
 
-      <InstallButton />
+      <InstallButton fetchSignal={otaSignal} />
     </main>
   );
 }

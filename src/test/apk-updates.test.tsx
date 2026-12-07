@@ -46,4 +46,16 @@ describe("APK updates", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: "Install APK Update" })).toHaveAttribute("href", "blob:latest-apk"));
     expect(screen.getByRole("link", { name: "Install APK Update" })).toHaveAttribute("download", "hf-chess-bot.apk");
   });
+
+  it("fetches the latest APK when the app is refreshed", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(bytes));
+    vi.stubGlobal("fetch", fetcher);
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn(() => "blob:update") });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
+    const view = render(<InstallButton />);
+    expect(fetcher).not.toHaveBeenCalled();
+    view.rerender(<InstallButton fetchSignal={1} />);
+    expect(await screen.findByText("Install APK Update")).toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
 });

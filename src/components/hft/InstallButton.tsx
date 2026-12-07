@@ -7,7 +7,8 @@ import appIcon from "@/assets/trading-knight-icon.jpg";
 
 type BIPEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 
-export function InstallButton() {
+/** `fetchSignal` rises each time the app is refreshed, so a refresh also fetches the latest APK. */
+export function InstallButton({ fetchSignal = 0 }: { fetchSignal?: number } = {}) {
   const [evt, setEvt] = useState<BIPEvent | null>(null);
   const [installed, setInstalled] = useState(false);
   const [help, setHelp] = useState(false);
@@ -36,6 +37,10 @@ export function InstallButton() {
       if (mounted.current) setError(cause instanceof Error ? cause.message : "Could not fetch updates. Check your internet and retry.");
     } finally { if (mounted.current) setFetching(false); }
   }
+  useEffect(() => {
+    if (fetchSignal > 0) void fetchUpdates();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchSignal]);
   useEffect(() => {
     setInstalled(window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true);
     const onPrompt = (e: Event) => { e.preventDefault(); setEvt(e as BIPEvent); };
