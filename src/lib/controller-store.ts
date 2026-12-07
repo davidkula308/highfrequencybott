@@ -52,6 +52,10 @@ export type Config = {
   botRunning: boolean;
   growthTarget: number;
   growthBase: number;
+  /** Pacing: minutes the growth target should take (0 = as fast as MT5 trades). Kept on this device only. */
+  growthMinutes: number;
+  paceStartedAt: number;
+  pacePaused: boolean;
   closeAllNonce: number;
   version: number;
   updatedAt: string;
@@ -64,7 +68,7 @@ export const DEFAULT_CONFIG: Config = {
   cooldownSec: 5, holdSec: 20, groupIntervalSec: 3, profitMin: 0.6, profitMax: 1.6, startTime: "", continuity: "continuous", simTheme: "auto", ctrlTheme: "auto",
   logoText: "exness", logoBg: "#FFDE02", logoFg: "#000000", logoImage: "", accountName: "Abdul Hakim",
   company: "Exness Technologies Limited", login: "134683126", server: "Exness-MT5Real", email: "", phone: "",
-  balance: 2466.33, charge: 0, historyDeposit: 0, swap: 0, commission: 0, botRunning: false, growthTarget: 0, growthBase: 0, closeAllNonce: 0, version: 1,
+  balance: 2466.33, charge: 0, historyDeposit: 0, swap: 0, commission: 0, botRunning: false, growthTarget: 0, growthBase: 0, growthMinutes: 0, paceStartedAt: 0, pacePaused: false, closeAllNonce: 0, version: 1,
   updatedAt: new Date(0).toISOString(),
 };
 

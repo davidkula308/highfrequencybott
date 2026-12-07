@@ -37,3 +37,33 @@ describe("fast trades", () => {
     for (let i = 0; i < 200; i++) { const p = scalpProfit(0.01); expect(p).toBeGreaterThan(0); expect(p).toBeLessThan(1); }
   });
 });
+
+import { paceAction, paceAllowed } from "@/lib/trade-engine";
+import { submissionConfig } from "@/lib/mt5-contract";
+import { DEFAULT_CONFIG } from "@/lib/controller-store";
+describe("growth pacing over a chosen time", () => {
+  const min = 60_000;
+  const run = { target: 100, minutes: 30, running: true, paused: false };
+  it("allows the target evenly across the chosen minutes", () => {
+    expect(paceAllowed(100, 30, 15 * min)).toBe(50);
+    expect(paceAllowed(100, 30, 90 * min)).toBe(100);
+  });
+  it("rests when profit runs ahead of the time and resumes when the time catches up", () => {
+    expect(paceAction({ ...run, elapsedMs: 3 * min, growth: 40 })).toBe("pause");
+    expect(paceAction({ ...run, elapsedMs: 15 * min, growth: 40 })).toBe("none");
+    expect(paceAction({ ...run, running: false, paused: true, elapsedMs: 6 * min, growth: 40 })).toBe("none");
+    expect(paceAction({ ...run, running: false, paused: true, elapsedMs: 12 * min, growth: 40 })).toBe("resume");
+  });
+  it("does not rest at the very start or when no time is chosen", () => {
+    expect(paceAction({ ...run, elapsedMs: 0, growth: 0 })).toBe("none");
+    expect(paceAction({ ...run, minutes: 0, elapsedMs: min, growth: 90 })).toBe("none");
+  });
+  it("never restarts a bot the customer stopped, and ends a rest once the target is reached", () => {
+    expect(paceAction({ ...run, running: false, elapsedMs: 29 * min, growth: 10 })).toBe("none");
+    expect(paceAction({ ...run, running: false, paused: true, elapsedMs: 5 * min, growth: 100 })).toBe("finish");
+  });
+  it("keeps pacing choices on this device, out of what MT5 receives", () => {
+    const sent = submissionConfig({ ...DEFAULT_CONFIG, growthMinutes: 30, paceStartedAt: 5, pacePaused: true });
+    for (const field of ["growthMinutes", "paceStartedAt", "pacePaused"]) expect(sent).not.toHaveProperty(field);
+  });
+});

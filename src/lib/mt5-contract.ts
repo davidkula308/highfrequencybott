@@ -7,6 +7,8 @@ export const ACCOUNT_EDIT_FIELDS = ["balance", "charge", "historyDeposit"] as co
 export const EXECUTION_FIELDS = ["openStyle", "batchSize", "cooldownAfter", "cooldownAfterSec", "lossSec", "profitSec"] as const;
 /** Settings MT5 reports back, so a change made in MT5 or on another device shows here too. */
 export const MT5_REPORTED_FIELDS = [...EXECUTION_FIELDS, "continuity", "tradesPerWave", "lot", "symbol", "execMode", "outcome"] as const;
+/** Growth pacing is decided in this app and never sent: MT5 only receives the resulting Start/Stop commands. */
+export const PACING_FIELDS = ["growthMinutes", "paceStartedAt", "pacePaused"] as const;
 export type AccountEdits = Pick<Config, typeof ACCOUNT_EDIT_FIELDS[number]>;
 
 const finite = z.number().finite();
@@ -68,7 +70,7 @@ export const configSubmissionSchema = remoteSettingsSchema.extend({
 
 /** Financial totals are commands only when explicitly edited, never a routine setting. */
 export function submissionConfig(config: Config, edits: Partial<AccountEdits> = {}, commands: Pick<Partial<Config>, "botRunning" | "closeAllNonce"> = {}) {
-  const settings = Object.fromEntries(Object.entries(config).filter(([key]) => !["balance", "charge", "historyDeposit", "customerId", "botRunning", "closeAllNonce"].includes(key))) as Omit<Config, typeof ACCOUNT_EDIT_FIELDS[number] | "botRunning" | "closeAllNonce">;
+  const settings = Object.fromEntries(Object.entries(config).filter(([key]) => !["balance", "charge", "historyDeposit", "customerId", "botRunning", "closeAllNonce", ...PACING_FIELDS].includes(key))) as Omit<Config, typeof ACCOUNT_EDIT_FIELDS[number] | typeof PACING_FIELDS[number] | "botRunning" | "closeAllNonce">;
   return { ...settings, swap: tradeCharge(config.swap), commission: tradeCharge(config.commission), ...edits, ...commands };
 }
 

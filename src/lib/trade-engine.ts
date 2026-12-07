@@ -35,6 +35,30 @@ export function growthReached(target: number, base: number, balance: number) {
   return target > 0 && balance - base >= target;
 }
 
+export type PaceInput = { target: number; minutes: number; elapsedMs: number; growth: number; running: boolean; paused: boolean };
+
+/** Growth allowed so far when the target is spread evenly over the chosen minutes (no time chosen = the whole target). */
+export function paceAllowed(target: number, minutes: number, elapsedMs: number) {
+  if (!(target > 0) || !(minutes > 0)) return Math.max(0, target);
+  return target * Math.min(1, Math.max(0, elapsedMs) / (minutes * 60_000));
+}
+
+/** How far ahead of schedule a burst of trading may run before resting: at least 30 seconds' worth, so commands stay infrequent. */
+export function paceStep(target: number, minutes: number) {
+  const duration = minutes * 60_000;
+  return target * Math.min(duration, Math.max(30_000, duration / 30)) / duration;
+}
+
+/** Keeps growth on schedule: rest when ahead of the chosen time, resume once the schedule catches up. */
+export function paceAction(i: PaceInput): "pause" | "resume" | "finish" | "none" {
+  const on = i.target > 0 && i.minutes > 0;
+  const allowed = paceAllowed(i.target, i.minutes, i.elapsedMs);
+  if (i.running) return on && i.growth < i.target && i.growth >= allowed + paceStep(i.target, i.minutes) ? "pause" : "none";
+  if (!i.paused) return "none";
+  if (on && i.growth >= i.target) return "finish";
+  return !on || i.growth <= allowed ? "resume" : "none";
+}
+
 /** Small random price offset (±maxPips) so trades in a wave never open/close at identical prices. */
 export function jitter(pip: number, maxPips = 1.5) {
   return (Math.random() * 2 - 1) * maxPips * pip;

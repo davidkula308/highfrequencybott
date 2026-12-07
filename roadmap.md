@@ -73,3 +73,8 @@
 ## Instant reopen
 - [x] Persist loaded data on the device and show it at once on reopen, refreshing silently; activation and unlock stay server-verified. Automated checks pass.
 - [ ] Confirm on the user's activated, paired phone after publication.
+
+## Paced account growth
+- [x] "Reach the target in" 15/30/45/custom minutes: the bot rests when profit is ahead of schedule and resumes by itself; rest-after-N-trades controls beside the growth target.
+- [ ] Pacing runs only while this app is open; MT5 project would need its own pacing for it to hold with the app closed.
+- [ ] Live check on the user's activated, paired device.

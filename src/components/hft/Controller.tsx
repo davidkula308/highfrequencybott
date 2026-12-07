@@ -12,7 +12,7 @@ import { readSaved, writeSaved, dropSaved, whenSavedDataReady, savedKeys, type S
 import { SimulatorLink } from "./SimulatorLink";
 import { InstallButton } from "./InstallButton";
 import logo from "@/assets/logo.png";
-import { growthReached, clampLosses } from "@/lib/trade-engine";
+import { growthReached, clampLosses, paceAction, paceAllowed } from "@/lib/trade-engine";
 import { LicenseManager } from "./LicenseManager";
 import { MyLicense } from "./MyLicense";
 
@@ -136,7 +136,7 @@ export function Controller() {
       // A busy or silent MT5 is not a failure: the same command is sent again by itself before anything is shown.
       for (let attempt = 0; ; attempt++) {
         const result = await update(patch, true);
-        if (result.ok && result.delivered === "sent") { toast.success(message); await refresh(); return true; }
+        if (result.ok && result.delivered === "sent") { if (message) toast.success(message); await refresh(); return true; }
         const wait = "temporary" in result && result.temporary === true ? COMMAND_RETRY_WAITS_MS[attempt] : undefined;
         if (wait === undefined) {
           toast.error("error" in result && typeof result.error === "string" && result.error ? result.error : "MT5 did not acknowledge this command. Check the connection.");
@@ -150,8 +150,27 @@ export function Controller() {
   useEffect(() => {
     if (!connected || balance === undefined || !actualRunning || stoppingForGrowth.current || !growthReached(cfg.growthTarget, cfg.growthBase, balance)) return;
     stoppingForGrowth.current = true;
-    void command({ botRunning: false }, `Target reached: +$${fmt(balance - cfg.growthBase)} — MT5 acknowledged Stop`).finally(() => { stoppingForGrowth.current = false; });
+    void command({ botRunning: false, pacePaused: false }, `Target reached: +$${fmt(balance - cfg.growthBase)} — MT5 acknowledged Stop`).finally(() => { stoppingForGrowth.current = false; });
   }, [connected, balance, actualRunning, cfg.growthTarget, cfg.growthBase]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Growth pacing: rest (Stop) when growth is ahead of the chosen time, resume (Start) when the schedule catches up.
+  const pacingOn = cfg.growthTarget > 0 && cfg.growthMinutes > 0;
+  const paceWatch = (pacingOn && actualRunning) || cfg.pacePaused;
+  const [paceTick, setPaceTick] = useState(0);
+  const pacing = useRef(false);
+  useEffect(() => {
+    if (!paceWatch) return;
+    const timer = setInterval(() => setPaceTick((n) => n + 1), 2000);
+    return () => clearInterval(timer);
+  }, [paceWatch]);
+  useEffect(() => {
+    if (!connected || balance === undefined || pacing.current || stoppingForGrowth.current) return;
+    const action = paceAction({ target: cfg.growthTarget, minutes: cfg.growthMinutes, elapsedMs: Date.now() - cfg.paceStartedAt, growth: balance - cfg.growthBase, running: actualRunning, paused: cfg.pacePaused });
+    if (action === "none") return;
+    if (action === "finish") { void update({ pacePaused: false }); toast.success(`Target reached: +$${fmt(balance - cfg.growthBase)}`); return; }
+    pacing.current = true;
+    void command(action === "pause" ? { botRunning: false, pacePaused: true } : { botRunning: true, pacePaused: false }, "").finally(() => { pacing.current = false; });
+  }, [paceTick, connected, balance, actualRunning, cfg.growthTarget, cfg.growthMinutes, cfg.paceStartedAt, cfg.growthBase, cfg.pacePaused]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Controller theme
   useEffect(() => {
@@ -319,19 +338,32 @@ export function Controller() {
           <button className="chip" onClick={() => live1("growthTarget", 0)}>Off</button>
         </div>
         <input type="number" min="0" step="1" className="field mt-2" value={draft.growthTarget} onChange={(e) => set("growthTarget", +e.target.value)} onBlur={() => update({ growthTarget: Math.max(0, draft.growthTarget || 0) })} />
+        <Label>⏱ Reach the Target In (slower, steadier growth)</Label>
+        <div className="flex flex-wrap gap-2">
+          {[15, 30, 45].map((m) => <button key={m} aria-pressed={cfg.growthMinutes === m} className={`chip ${cfg.growthMinutes === m ? "border-primary bg-primary-soft text-primary" : ""}`} onClick={() => live1("growthMinutes", m)}>{m} min</button>)}
+          <button className={`chip ${cfg.growthMinutes === 0 ? "border-primary bg-primary-soft text-primary" : ""}`} aria-pressed={cfg.growthMinutes === 0} onClick={() => live1("growthMinutes", 0)}>Off</button>
+        </div>
+        <input aria-label="Custom minutes to reach the target" type="number" min="0" max="1440" step="1" placeholder="Custom minutes" className="field mt-2" value={draft.growthMinutes || ""} onChange={(e) => set("growthMinutes", +e.target.value)} onBlur={() => update({ growthMinutes: Math.round(num(draft.growthMinutes, 0, 1440, 0)) })} />
+        <p className="mt-2 text-sm text-muted-foreground">The bot rests whenever profit runs ahead of this time and resumes by itself, so the target is reached at about the time you chose. Keep this app open while it runs.</p>
+        <Label>⏸ Rest Between Trades</Label>
+        <div className="grid grid-cols-2 gap-2">
+          <div><Label>Rest After This Many Trades (0 = off)</Label><input aria-label="Rest after this many trades" type="number" min="0" max="1000" step="1" className="field" value={draft.cooldownAfter ?? 0} onChange={(e) => set("cooldownAfter", +e.target.value)} onBlur={() => update({ cooldownAfter: Math.round(num(draft.cooldownAfter ?? 0, 0, 1000, 0)) })} /></div>
+          <div><Label>Rest For (sec)</Label><input aria-label="Rest length seconds" type="number" min="0" max="3600" step="0.5" className="field" value={draft.cooldownAfterSec ?? 7} onChange={(e) => set("cooldownAfterSec", +e.target.value)} onBlur={() => update({ cooldownAfterSec: num(draft.cooldownAfterSec ?? 7, 0, 3600, 7) })} /></div>
+        </div>
         <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-border bg-muted p-4 text-sm">
           <div><div className="text-muted-foreground">Account</div><div className="font-mono">{mt5?.account.login ?? "…"} · {mt5?.account.name ?? "…"}</div></div>
           <div><div className="text-muted-foreground">Balance</div><div className="font-mono">${value(balance)}</div></div>
           <div><div className="text-muted-foreground">Equity</div><div className="font-mono">${value(equity)}</div></div>
           <div><div className="text-muted-foreground">Current Profit</div><div className={`font-mono ${floating >= 0 ? "text-primary" : "text-destructive"}`}>{floating >= 0 ? "+" : "-"}${fmt(Math.abs(floating))}</div></div>
-          {cfg.growthTarget > 0 && (() => { const g = (actualRunning && balance !== undefined ? balance - cfg.growthBase : 0); return (
+          {cfg.growthTarget > 0 && (() => { const g = ((actualRunning || cfg.pacePaused) && balance !== undefined ? balance - cfg.growthBase : 0); return (
             <div className="col-span-2"><div className="text-muted-foreground">Growth progress: {g >= 0 ? "+" : "-"}${fmt(Math.abs(g))} / +${fmt(cfg.growthTarget)}</div>
               <div className="mt-1 h-2 rounded-full bg-border"><div className="h-2 rounded-full bg-primary" style={{ width: `${Math.min(100, Math.max(0, (g / cfg.growthTarget) * 100))}%` }} /></div></div>); })()}
+          {pacingOn && (actualRunning || cfg.pacePaused) && <div className="col-span-2 text-muted-foreground" role="status">{cfg.pacePaused ? "⏸ Resting to keep to your time — resumes by itself" : "▶ Trading on schedule"} · {Math.min(cfg.growthMinutes, Math.floor((Date.now() - cfg.paceStartedAt) / 60_000))} of {cfg.growthMinutes} min · on-schedule profit +${fmt(paceAllowed(cfg.growthTarget, cfg.growthMinutes, Date.now() - cfg.paceStartedAt))}</div>}
         </div>
 
         <div className="mt-4 grid grid-cols-3 gap-2">
-          <Button className="h-auto whitespace-normal py-3" disabled={commands > 0 || actualRunning || !connected || balance === undefined} onClick={() => { if (balance !== undefined) void command(startSettings(cfg, draft, balance), "MT5 acknowledged Start"); }}>▶ Start HFT Bot</Button>
-          <Button variant="secondary" className="h-auto whitespace-normal py-3" onClick={() => { void command({ botRunning: false }, "MT5 acknowledged Stop"); }}>⏹ Stop Bot</Button>
+          <Button className="h-auto whitespace-normal py-3" disabled={commands > 0 || actualRunning || !connected || balance === undefined} onClick={() => { if (balance !== undefined) void command({ ...startSettings(cfg, draft, balance), growthMinutes: Math.round(num(draft.growthMinutes, 0, 1440, 0)), paceStartedAt: Date.now(), pacePaused: false }, "MT5 acknowledged Start"); }}>▶ Start HFT Bot</Button>
+          <Button variant="secondary" className="h-auto whitespace-normal py-3" onClick={() => { void command({ botRunning: false, pacePaused: false }, "MT5 acknowledged Stop"); }}>⏹ Stop Bot</Button>
           <Button className="btn-success h-auto whitespace-normal py-3" onClick={() => { void command({ closeAllNonce: cfg.closeAllNonce + 1 }, "MT5 acknowledged Close All"); }}>💰 Close All Profit</Button>
         </div>
 

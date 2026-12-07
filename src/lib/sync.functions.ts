@@ -102,7 +102,7 @@ export const pushRemoteConfig = createServerFn({ method: "POST" })
         return { ok: false as const, delivered: "failed" as const, error: "A newer settings revision is already saved. Tap again to send.", stale: true, savedAt: String(previous["updatedAt"]) };
       }
       const normalized = { ...parsed.data, version: nextRevision(previous, parsed.data.version) };
-      const next = { ...previous, ...normalized, customerId: owner.customerId } as Json;
+      const next = { ...previous, ...normalized, customerId: owner.customerId } as NonNullable<Json>;
       const { data: saved, error } = await db.from("controller_state")
         .update({ config: next, updated_at: new Date().toISOString() })
         .eq("id", row.id).eq("tenant_id", owner.tenantId).eq("updated_at", row.updated_at).select("id");
