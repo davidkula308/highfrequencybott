@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { DERIV_FEED, parseDerivSymbols, type DerivQuote, type DerivSymbol } from "./deriv";
 
 export type DerivFeed = { symbols: DerivSymbol[]; quotes: Record<string, DerivQuote>; status: "loading" | "live" | "offline" };
+const TICK_CHUNK = 40;
 const IDLE: DerivFeed = { symbols: [], quotes: {}, status: "loading" };
 
 /** Live Deriv index list and prices; reconnects by itself and only runs while the volatility market is shown. */
@@ -28,7 +29,9 @@ export function useDerivQuotes(enabled: boolean): DerivFeed {
         if (message["msg_type"] === "active_symbols") {
           symbols = parseDerivSymbols(message["active_symbols"]);
           attempt = 0; dirty = true;
-          if (symbols.length) socket?.send(JSON.stringify({ ticks: symbols.map((s) => s.code), subscribe: 1 }));
+          // Deriv accepts at most 50 symbols per price request.
+          const codes = symbols.map((s) => s.code);
+          for (let i = 0; i < codes.length; i += TICK_CHUNK) socket?.send(JSON.stringify({ ticks: codes.slice(i, i + TICK_CHUNK), subscribe: 1 }));
         } else if (message["msg_type"] === "tick" && message["tick"] && typeof message["tick"] === "object") {
           const tick = message["tick"] as Record<string, unknown>;
           const code = tick["symbol"], bid = tick["bid"], ask = tick["ask"];
