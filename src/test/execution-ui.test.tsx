@@ -24,6 +24,19 @@ beforeEach(() => {
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe("Execution settings", () => {
+  it("sends the chosen rolling cap without starting or stopping the bot", async () => {
+    render(<Controller />);
+    await screen.findByText("MT5 pairing saved");
+    const count = screen.getByLabelText("Maximum open trades in rolling");
+    expect(count).toHaveValue(6);
+    fireEvent.change(count, { target: { value: "9" } });
+    fireEvent.blur(count);
+    expect(mocks.push).toHaveBeenLastCalledWith({ tradesPerWave: 9 });
+    fireEvent.change(count, { target: { value: "101" } });
+    fireEvent.blur(count);
+    expect(mocks.push).toHaveBeenLastCalledWith({ tradesPerWave: 100 });
+    expect(count).toHaveValue(100);
+  });
   it("sends only the setting the customer changed", async () => {
     render(<Controller />);
     fireEvent.click(await screen.findByRole("button", { name: /BATCH/ }));

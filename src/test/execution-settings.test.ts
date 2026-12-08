@@ -30,6 +30,15 @@ describe("execution settings sent to MT5", () => {
     const single: Config = { ...DEFAULT_CONFIG, continuity: "single", tradesPerWave: 9, openStyle: "batch", batchSize: 6 };
     expect(startSettings(single, single, 1000)).toMatchObject({ continuity: "single", tradesPerWave: 9 });
   });
+  it("sends the rolling open-trade limit on Start and routine settings", () => {
+    const rolling: Config = { ...DEFAULT_CONFIG, openStyle: "rolling", continuity: "continuous", tradesPerWave: 6, batchSize: 20 };
+    expect(startSettings(rolling, rolling, 1000)).toMatchObject({ openStyle: "rolling", continuity: "continuous", tradesPerWave: 6, botRunning: true });
+    const sent = submissionConfig(rolling);
+    expect(sent.tradesPerWave).toBe(6);
+    expect(sent).not.toHaveProperty("botRunning");
+    expect(remoteSettingsSchema.safeParse(sent).success).toBe(true);
+    expect(startSettings(rolling, { ...rolling, tradesPerWave: 9 }, 1000).tradesPerWave).toBe(9);
+  });
   it("limits trades per batch to 1–50 whole trades", () => {
     expect(executionSettings({ ...DEFAULT_CONFIG, batchSize: 80 }).batchSize).toBe(50);
     expect(executionSettings({ ...DEFAULT_CONFIG, batchSize: 0 }).batchSize).toBe(1);

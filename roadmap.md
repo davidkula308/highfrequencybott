@@ -1,5 +1,9 @@
 # Customer-scoped MT5 contract
 
+## Rolling open-trade limit
+- [x] Expose the chosen count as the Rolling maximum and send it through existing `tradesPerWave` settings and Start; keep Batch size and single-run behavior separate.
+- [ ] MetaTrader project must enforce the cap in its shared engine: continuous Rolling replaces closed trades without exceeding `tradesPerWave`, atomically limits each entry group to available slots, drains excess positions naturally after a reduction, and respects Stop, cooldown and pacing. Live enforcement cannot be checked until that project implements it.
+
 ## Permanent device setup
 - [x] An activated device stays open and keeps retrying when the license server or backend cannot be reached; only expiry or an admin action (revoke, suspend, delete, change device) locks it. Saved access renews on every open. 83 tests pass.
 - [ ] Confirm on the user's activated, paired device after publication; MT5 itself can still end a link from its side.

@@ -323,7 +323,7 @@ export function Controller() {
         <Label>Entry Distance (Pips)</Label>
         <input type="number" step="0.1" min="0" className="field" value={draft.entryPips} onChange={(e) => set("entryPips", +e.target.value)} onBlur={() => update({ entryPips: draft.entryPips })} />
         <div className="grid grid-cols-2 gap-2">
-          <div><Label>Single Run Trade Count</Label><input type="number" min="1" max="100" className="field" value={draft.tradesPerWave} onChange={(e) => set("tradesPerWave", +e.target.value)} onBlur={() => update({ tradesPerWave: Math.min(100, Math.max(1, Math.round(draft.tradesPerWave))) })} /></div>
+          <div><Label>{cfg.continuity === "single" ? "Single Run Trade Count" : "Maximum Open Trades in Rolling (1–100)"}</Label><input aria-label={cfg.continuity === "single" ? "Single run trade count" : "Maximum open trades in rolling"} type="number" min="1" max="100" step="1" className="field" value={draft.tradesPerWave} onChange={(e) => set("tradesPerWave", +e.target.value)} onBlur={() => { const count = Math.round(num(draft.tradesPerWave, 1, 100, 6)); setDraft((d) => ({ ...d, tradesPerWave: count })); void update({ tradesPerWave: count }); }} /></div>
           <div><Label>Cooldown (sec)</Label><input type="number" min="0" className="field" value={draft.cooldownSec} onChange={(e) => set("cooldownSec", +e.target.value)} onBlur={() => update({ cooldownSec: Math.max(0, draft.cooldownSec) })} /></div>
           <div><Label>Single Run Hold (sec)</Label><input type="number" min="1" className="field" value={draft.holdSec} onChange={(e) => set("holdSec", +e.target.value)} onBlur={() => update({ holdSec: Math.max(1, draft.holdSec) })} /></div>
           <div><Label>Start At (optional)</Label><input type="time" className="field" value={draft.startTime} onChange={(e) => live1("startTime", e.target.value)} /></div>
@@ -338,13 +338,13 @@ export function Controller() {
           <option value="continuous">Continuous HFT Waves</option>
           <option value="single">Single Wave Only</option>
         </select>
-        <p className="mt-2 text-sm text-muted-foreground">Trades are opened and closed by MT5 on your connected account. Single runs use the count, hold time and cadence above.</p>
+        <p className="mt-2 text-sm text-muted-foreground">Rolling limit: replace trades as they close, keeping no more than the chosen count open at once. MT5 must support this limit to enforce it. Single runs use the count, hold time and cadence above; Batch uses its separate size below.</p>
 
         <h3 className="mt-6 text-xl font-bold">Execution settings</h3>
         <p className="mt-1 text-sm text-muted-foreground">Shared with MetaTrader 5 Admin: a change made in either place controls the same account.</p>
         <Label>Opening Mode</Label>
         <div className="grid grid-cols-2 gap-2">
-          <Opt on={!batch} title="ROLLING" sub="Groups of 2–3, overlapping" onClick={() => live1("openStyle", "rolling")} />
+          <Opt on={!batch} title="ROLLING" sub="Replace closed trades, up to your limit" onClick={() => live1("openStyle", "rolling")} />
           <Opt on={batch} title="BATCH" sub="Open together, wait to close" onClick={() => live1("openStyle", "batch")} />
         </div>
         <div className="grid grid-cols-2 gap-2">
